@@ -123,6 +123,8 @@ class CxLivePlayerActivity : AppCompatActivity() {
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
 
     // ---------------- set-up ----------------
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(com.lagradost.cloudstream3.ui.CxScreen.wrap(newBase))
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,7 +166,7 @@ class CxLivePlayerActivity : AppCompatActivity() {
         root.addView(nextButton, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER).apply { marginStart = dp(260) })
 
         root.addView(buildBar(), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        root.addView(buildChannelPanel(), FrameLayout.LayoutParams(dp(680).coerceAtMost(resources.displayMetrics.widthPixels), -1, Gravity.START))
+        root.addView(buildChannelPanel(), FrameLayout.LayoutParams(panelWidth(), -1, Gravity.START))
         root.addView(buildEpgPanel(), FrameLayout.LayoutParams(-1, dp(260), Gravity.BOTTOM))
         setContentView(root)
 
@@ -228,13 +230,19 @@ class CxLivePlayerActivity : AppCompatActivity() {
         return bar
     }
 
+    /** About 70% of a TV screen (at least the earlier 680dp); the whole width of a small one. */
+    private fun panelWidth(): Int {
+        val screen = resources.displayMetrics.widthPixels
+        return if (screen < dp(640)) screen else (screen * 0.7f).toInt().coerceIn(dp(680), dp(1000)).coerceAtMost(screen)
+    }
+
     private fun buildChannelPanel(): View {
         channelPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(panelBg); setPadding(dp(12), dp(20), dp(12), dp(12)); visibility = View.GONE }
         channelTitle = TextView(this).apply { setTextColor(fg); textSize = 17f; setTypeface(typeface, Typeface.BOLD); setPadding(dp(8), 0, dp(8), dp(10)) }
         channelPanel.addView(channelTitle)
         val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         categoryList = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@CxLivePlayerActivity); adapter = CategoryAdapter() }
-        columns.addView(categoryList, LinearLayout.LayoutParams(dp(210), -1))
+        columns.addView(categoryList, LinearLayout.LayoutParams((panelWidth() * 0.3f).toInt().coerceIn(dp(140), dp(260)), -1))
         columns.addView(View(this).apply { setBackgroundColor(Color.argb(60, 255, 255, 255)) }, LinearLayout.LayoutParams(dp(1), -1).apply { setMargins(dp(6), 0, dp(6), 0) })
         channelList = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@CxLivePlayerActivity); adapter = ChannelAdapter() }
         columns.addView(channelList, LinearLayout.LayoutParams(0, -1, 1f))
@@ -396,8 +404,9 @@ class CxLivePlayerActivity : AppCompatActivity() {
         override fun getItemCount() = categories.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val tv = TextView(parent.context).apply {
-                setTextColor(fg); textSize = 15f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(10), dp(11), dp(10), dp(11)); isFocusable = true; isClickable = true; background = rowBackground()
+                // Long names wrap onto a second line instead of being cut.
+                setTextColor(fg); textSize = 14f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(10), dp(10), dp(10), dp(10)); isFocusable = true; isClickable = true; background = rowBackground()
             }
             return object : RecyclerView.ViewHolder(tv) {}
         }
@@ -439,13 +448,13 @@ class CxLivePlayerActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8))
                 isFocusable = true; isClickable = true; background = rowBackground()
             }
-            val num = TextView(parent.context).apply { setTextColor(muted); textSize = 13f; minWidth = dp(40) }
+            val num = TextView(parent.context).apply { setTextColor(muted); textSize = 13f; minWidth = dp(34) }
             val logo = ImageView(parent.context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             val texts = LinearLayout(parent.context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
-            val name = TextView(parent.context).apply { setTextColor(fg); textSize = 15f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
+            val name = TextView(parent.context).apply { setTextColor(fg); textSize = 15f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
             val sub = TextView(parent.context).apply { setTextColor(muted); textSize = 12f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
             texts.addView(name); texts.addView(sub)
-            row.addView(num); row.addView(logo, LinearLayout.LayoutParams(dp(48), dp(30))); row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(num); row.addView(logo, LinearLayout.LayoutParams(dp(44), dp(28))); row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
             row.tag = arrayOf(num, logo, name, sub)
             return object : RecyclerView.ViewHolder(row) {}
         }

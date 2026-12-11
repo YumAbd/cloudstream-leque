@@ -50,6 +50,8 @@ class CxActivationActivity : AppCompatActivity() {
         setTextColor(Color.WHITE)
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(com.lagradost.cloudstream3.ui.CxScreen.wrap(newBase))
+
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.statusBarColor=Color.rgb(4,14,21)
