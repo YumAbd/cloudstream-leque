@@ -29,6 +29,7 @@ object CxLiveSettingsScreen : SearchableSettings {
         var adultOn by remember { mutableStateOf(CxLive.adultShown(ctx)) }
         var adult by remember { mutableStateOf(CxLive.adultName(ctx)) }
         var grid by remember { mutableStateOf(CxLive.gridSizeName(ctx)) }
+        var gridCats by remember { mutableStateOf(CxLive.gridSizeName(ctx, categories = true)) }
         var radioBg by remember { mutableStateOf(com.lagradost.cloudstream3.ui.live.CxRadio.background(ctx)) }
         return persistentListOf(
             Preference.PreferenceItem.TextPreference(
@@ -47,14 +48,16 @@ object CxLiveSettingsScreen : SearchableSettings {
                 },
             ),
             Preference.PreferenceItem.TextPreference(
+                title = com.lagradost.cloudstream3.ui.live.CxLiveManage.t(ctx, "Saiz grid kategori", "Category grid size"),
+                subtitle = gridCats,
+                icon = painterResource(R.drawable.cx_cat_all),
+                onClick = { CxLive.chooseGridSize(ctx, categories = true) { gridCats = CxLive.gridSizeName(ctx, categories = true) } },
+            ),
+            Preference.PreferenceItem.TextPreference(
                 title = com.lagradost.cloudstream3.ui.live.CxLiveManage.t(ctx, "Saiz grid saluran", "Channel grid size"),
                 subtitle = grid,
-                icon = painterResource(R.drawable.cx_cat_all),
-                onClick = {
-                    // Small → Medium → Large → Small.
-                    CxLive.setGridSize(ctx, (CxLive.gridSize(ctx) + 1) % 3)
-                    grid = CxLive.gridSizeName(ctx)
-                },
+                icon = painterResource(R.drawable.cx_live_tv),
+                onClick = { CxLive.chooseGridSize(ctx, categories = false) { grid = CxLive.gridSizeName(ctx) } },
             ),
             Preference.PreferenceItem.TextPreference(
                 title = com.lagradost.cloudstream3.ui.live.CxLiveManage.t(ctx, "Radio di latar belakang", "Radio in the background"),

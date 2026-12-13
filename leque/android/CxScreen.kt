@@ -87,7 +87,7 @@ object CxScreen {
             com.lagradost.cloudstream3.R.id.navigation_live, com.lagradost.cloudstream3.R.id.navigation_home,
             com.lagradost.cloudstream3.R.id.navigation_search, com.lagradost.cloudstream3.R.id.navigation_radio,
             com.lagradost.cloudstream3.R.id.navigation_library, com.lagradost.cloudstream3.R.id.navigation_downloads,
-            com.lagradost.cloudstream3.R.id.navigation_settings,
+            com.lagradost.cloudstream3.R.id.navigation_settings, com.lagradost.cloudstream3.R.id.navigation_cx_more,
         )
         var fittedHeight = -1
         rail.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
@@ -122,6 +122,41 @@ object CxScreen {
         }
     }
 
+    /** A one-choice list (Settings > Layout). */
+    fun choose(context: Context, title: String, names: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+            .setTitle(title)
+            .setSingleChoiceItems(names.toTypedArray(), selected) { dialog, which -> dialog.dismiss(); if (which != selected) onPick(which) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    fun displayName(context: Context): String = names(malay(context))[CHOICES.indexOf(choice(context)).coerceAtLeast(0)]
+    fun fontName(context: Context): String = fontNames(malay(context))[FONT_CHOICES.indexOf(fontChoice(context)).coerceAtLeast(0)]
+
+    /** Settings > Layout > Display size; the screen is drawn again with it. */
+    fun chooseDisplay(activity: android.app.Activity, done: () -> Unit) {
+        val ms = malay(activity)
+        choose(activity, if (ms) "Saiz paparan (zoom)" else "Display size (zoom)", names(ms), CHOICES.indexOf(choice(activity)).coerceAtLeast(0)) {
+            PreferenceManager.getDefaultSharedPreferences(activity).edit().putString(KEY, CHOICES[it]).apply()
+            done(); activity.recreate()
+        }
+    }
+
+    /** Settings > Layout > Text size. */
+    fun chooseFont(activity: android.app.Activity, done: () -> Unit) {
+        val ms = malay(activity)
+        choose(activity, if (ms) "Saiz tulisan" else "Text size", fontNames(ms), FONT_CHOICES.indexOf(fontChoice(activity)).coerceAtLeast(0)) {
+            PreferenceManager.getDefaultSharedPreferences(activity).edit().putString(FONT_KEY, FONT_CHOICES[it]).apply()
+            done(); activity.recreate()
+        }
+    }
+
+    /** Poster size for films and series: each step is 10% (0 = usual size). */
+    val POSTER_STEPS = listOf(-3, 0, 3, 6)
+    fun posterNames(ms: Boolean) = if (ms) listOf("Kecil (lebih banyak poster)", "Sederhana", "Besar", "Paling besar") else listOf("Small (more posters)", "Medium", "Large", "Largest")
+    fun posterIndex(value: Int) = POSTER_STEPS.indices.minByOrNull { kotlin.math.abs(POSTER_STEPS[it] - value) } ?: 1
+
     /** Whether the interface language is Malay (for the setting's labels). */
-    fun malay(context: Context) = context.resources.configuration.locales[0]?.language == "ms"
+    fun malay(context: Context) = androidx.core.os.ConfigurationCompat.getLocales(context.resources.configuration)[0]?.language == "ms"
 }

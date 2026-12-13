@@ -116,7 +116,8 @@ class CxLiveGenerator(private val channels: List<LiveChannel>, title: String, ty
  */
 class CxLiveFragment : Fragment() {
     private val bg = Color.rgb(10, 19, 32)
-    private val surface = Color.rgb(20, 34, 53)
+    // See-through tiles over the nature background (V5.0.29).
+    private val surface by lazy { if (com.lagradost.cloudstream3.ui.CxTheme.enabled(requireContext())) Color.argb(205, 20, 34, 53) else Color.rgb(20, 34, 53) }
     private val surfaceHigh = Color.rgb(28, 46, 69)
     private val accent = Color.rgb(0, 204, 239)
     private val fg = Color.rgb(232, 241, 248)
@@ -191,7 +192,7 @@ class CxLiveFragment : Fragment() {
         addState(intArrayOf(android.R.attr.state_focused), shape(surfaceHigh, radius, accent))
         addState(intArrayOf(android.R.attr.state_hovered), shape(surfaceHigh, radius))
         addState(intArrayOf(android.R.attr.state_pressed), shape(surfaceHigh, radius))
-        addState(intArrayOf(android.R.attr.state_selected), shape(selected, radius))
+        addState(intArrayOf(android.R.attr.state_selected), if (selected == accent) com.lagradost.cloudstream3.ui.CxTheme.gradient(requireContext(), radius) else shape(selected, radius))
         addState(intArrayOf(), shape(normal, radius))
     }
 
@@ -309,7 +310,7 @@ class CxLiveFragment : Fragment() {
 
     private fun updateSpan(widthPx: Int) {
         if (widthPx <= 0 || !isAdded) return
-        val scale = CxLive.gridScale(requireContext())
+        val scale = CxLive.gridScale(requireContext(), showingCategories)
         val cell = (dp(if (showingCategories) 170 else if (tv) 150 else 112) * scale).toInt()
         val span = maxOf(if (showingCategories) 2 else if (scale > 1.2f) 2 else 3, widthPx / cell)
         if (gridLayout.spanCount != span) { gridLayout.spanCount = span; grid.adapter?.notifyDataSetChanged(); grid.requestLayout() }
@@ -674,7 +675,7 @@ class CxLiveFragment : Fragment() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
                 setPadding(dp(8), dp(8), dp(8), dp(10))
-                addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (dp(if (viewType == 1) 92 else if (tv) 88 else 76) * CxLive.gridScale(ctx)).toInt()))
+                addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (dp(if (viewType == 1) 92 else if (tv) 88 else 76) * CxLive.gridScale(ctx, viewType == 1)).toInt()))
                 addView(name); addView(sub)
                 background = states(16); isFocusable = true; isClickable = true; isLongClickable = true
             }

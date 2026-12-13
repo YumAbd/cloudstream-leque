@@ -366,14 +366,32 @@ object CxLive {
         prefs(context).getString("default_source", null)?.takeIf { it in ids } ?: "official".takeIf { it in ids } ?: ids.firstOrNull()
 
     /** Live TV plays in the CloudXtream Live TV player, or in the app's movie player ("classic"). */
-    /** Live TV / Radio grid tile size (Settings > Live TV): 0 small, 1 normal, 2 large. */
-    fun gridSize(context: Context) = prefs(context).getInt("grid_size", 1).coerceIn(0, 2)
-    fun setGridSize(context: Context, size: Int) = prefs(context).edit().putInt("grid_size", size.coerceIn(0, 2)).apply()
-    fun gridScale(context: Context) = when (gridSize(context)) { 0 -> 0.75f; 2 -> 1.35f; else -> 1f }
-    fun gridSizeName(context: Context) = when (gridSize(context)) {
-        0 -> CxLiveManage.t(context, "Kecil (lebih banyak saluran setiap baris)", "Small (more channels per row)")
-        2 -> CxLiveManage.t(context, "Besar", "Large")
-        else -> CxLiveManage.t(context, "Sederhana", "Medium")
+    /**
+     * Live TV / Radio grid tile sizes (Settings > Live TV), one for the category tiles and one for
+     * the channels inside a category: 0 small, 1 normal, 2 large, 3 extra large.
+     */
+    private fun gridKey(categories: Boolean) = if (categories) "grid_size_categories" else "grid_size"
+    fun gridSize(context: Context, categories: Boolean = false) = prefs(context).getInt(gridKey(categories), 1).coerceIn(0, 3)
+    fun setGridSize(context: Context, size: Int, categories: Boolean = false) = prefs(context).edit().putInt(gridKey(categories), size.coerceIn(0, 3)).apply()
+    fun gridScale(context: Context, categories: Boolean = false) = when (gridSize(context, categories)) { 0 -> 0.75f; 2 -> 1.35f; 3 -> 1.7f; else -> 1f }
+    fun gridSizeNames(context: Context) = listOf(
+        CxLiveManage.t(context, "Kecil (lebih banyak setiap baris)", "Small (more per row)"),
+        CxLiveManage.t(context, "Sederhana", "Medium"),
+        CxLiveManage.t(context, "Besar", "Large"),
+        CxLiveManage.t(context, "Paling besar", "Extra large"),
+    )
+    fun gridSizeName(context: Context, categories: Boolean = false) = gridSizeNames(context)[gridSize(context, categories)]
+
+    /** A one-choice list for the grid sizes. */
+    fun chooseGridSize(context: Context, categories: Boolean, done: () -> Unit) {
+        val title = if (categories) CxLiveManage.t(context, "Saiz grid kategori", "Category grid size")
+            else CxLiveManage.t(context, "Saiz grid saluran", "Channel grid size")
+        val now = gridSize(context, categories)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+            .setTitle(title)
+            .setSingleChoiceItems(gridSizeNames(context).toTypedArray(), now) { d, which -> d.dismiss(); setGridSize(context, which, categories); done() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     fun classicPlayer(context: Context) = prefs(context).getBoolean("classic_player", false)

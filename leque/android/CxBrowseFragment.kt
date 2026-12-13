@@ -1,0 +1,449 @@
+package com.lagradost.cloudstream3.ui.home
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.lagradost.cloudstream3.AnimeSearchResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MovieSearchResponse
+import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.mvvm.Resource
+import com.lagradost.cloudstream3.ui.APIRepository
+import com.lagradost.cloudstream3.ui.CxTheme
+import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
+import com.lagradost.cloudstream3.ui.settings.Globals.TV
+import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
+import com.lagradost.cloudstream3.utils.AppContextUtils.filterProviderByPreferredMedia
+import com.lagradost.cloudstream3.utils.AppContextUtils.loadSearchResult
+import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.utils.ImageLoader.loadImage
+import com.lagradost.cloudstream3.utils.UIHelper.navigate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/**
+ * Home pill tabs (V5.0.29): Utama (the normal home), Semua Movie, Siri and Kegemaran.
+ * Shared by the home header and [CxBrowseFragment].
+ */
+object CxHomeTabs {
+    /** The tab row; [selected] 0 Utama, 1 Semua Movie, 2 Siri, 3 Kegemaran. */
+    fun build(context: android.content.Context, selected: Int, onHome: () -> Unit): View {
+        val malay = com.lagradost.cloudstream3.ui.CxScreen.malay(context)
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val labels = listOf(
+            Triple(if (malay) "Utama" else "Home", R.drawable.cx_o_home, Color.rgb(56, 189, 248)),
+            Triple(if (malay) "Semua Movie" else "All movies", R.drawable.cx_o_movie, Color.rgb(251, 113, 133)),
+            Triple(if (malay) "Siri" else "Series", R.drawable.cx_o_series, Color.rgb(167, 139, 250)),
+            Triple(if (malay) "Kegemaran" else "Favourites", R.drawable.cx_o_heart, Color.rgb(244, 114, 182)),
+        )
+        labels.forEachIndexed { i, (label, icon, color) ->
+            val pill = CxTheme.pill(context, label, i == selected, icon, color) { v ->
+                if (i == selected) return@pill
+                val activity = com.lagradost.cloudstream3.CommonActivity.activity ?: return@pill
+                when (i) {
+                    0 -> onHome()
+                    1, 2 -> activity.navigate(R.id.navigation_cx_browse, Bundle().apply { putString("type", if (i == 1) "movie" else "series") })
+                    3 -> activity.navigate(R.id.navigation_library)
+                }
+            }
+            row.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = CxTheme.dp(context, 8)
+            })
+        }
+        return HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false; clipToPadding = false
+            addView(row)
+        }
+    }
+
+    /** Puts the tabs at the top of the home header (once). */
+    fun addTo(header: ViewGroup, tv: Boolean) {
+        if (header.findViewWithTag<View>("cx_home_tabs") != null) return
+        val ctx = header.context
+        val tabs = build(ctx, 0) {}
+        tabs.tag = "cx_home_tabs"
+        val side = CxTheme.dp(ctx, if (tv) 14 else 12)
+        tabs.setPadding(side, CxTheme.dp(ctx, if (tv) 4 else 8), side, CxTheme.dp(ctx, 6))
+        // Phone: under the banner; TV: above it.
+        val index = if (tv) minOf(1, header.childCount) else {
+            val banner = header.findViewById<View?>(R.id.home_preview_viewpager_text)
+            if (banner != null && banner.parent === header) header.indexOfChild(banner) + 1 else minOf(1, header.childCount)
+        }
+        header.addView(tabs, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+}
+
+/**
+ * "Semua Movie" / "Siri" (V5.0.29): every title of the chosen source (or of all extensions) in one
+ * poster grid, with genre (the source's sections), year and sort filters, a search box and three
+ * poster sizes. Touch, remote (D-pad), mouse and keyboard friendly.
+ */
+class CxBrowseFragment : Fragment() {
+    private data class Entry(val item: SearchResponse, val section: String, val order: Int) {
+        val year: Int? get() = when (item) {
+            is MovieSearchResponse -> item.year
+            is TvSeriesSearchResponse -> item.year
+            is AnimeSearchResponse -> item.year
+            else -> null
+        }
+    }
+
+    private val tv get() = isLayout(TV or EMULATOR)
+    private val malay get() = com.lagradost.cloudstream3.ui.CxScreen.malay(requireContext())
+    private fun t(ms: String, en: String) = if (malay) ms else en
+    private fun dp(v: Int) = CxTheme.dp(requireContext(), v)
+
+    private val type get() = arguments?.getString("type") ?: "movie"
+    private val prefs get() = PreferenceManager.getDefaultSharedPreferences(requireContext())
+
+    private val all = mutableListOf<Entry>()
+    private val seen = HashSet<String>()
+    private var shown: List<Entry> = emptyList()
+    private var genre: String? = null
+    private var year: Int? = null
+    private var sort = 0
+    private var query = ""
+    private var page = 0
+    private var hasMore = true
+    private var loading: Job? = null
+    /** null = all extensions. */
+    private var source: String? = null
+
+    private lateinit var grid: RecyclerView
+    private lateinit var layout: GridLayoutManager
+    private lateinit var count: TextView
+    private lateinit var status: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var sourcePill: TextView
+    private lateinit var genrePill: TextView
+    private lateinit var yearPill: TextView
+    private lateinit var sortPill: TextView
+    private val sizePills = mutableListOf<TextView>()
+
+    private fun matchesType(t: TvType?): Boolean = when (type) {
+        "movie" -> t == null || t in setOf(TvType.Movie, TvType.AnimeMovie, TvType.Documentary, TvType.Torrent)
+        "series" -> t == null || t in setOf(TvType.TvSeries, TvType.Anime, TvType.OVA, TvType.Cartoon, TvType.AsianDrama, TvType.Documentary)
+        else -> true
+    }
+
+    private fun providers(): List<MainAPI> = runCatching {
+        requireContext().filterProviderByPreferredMedia(hasHomePageIsRequired = true)
+    }.getOrDefault(emptyList()).filter { api -> api.hasMainPage && api.supportedTypes.any { matchesType(it) } }
+
+    private val posterSize get() = prefs.getInt("cx_browse_size", 1).coerceIn(0, 2)
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        val ctx = requireContext()
+        source = savedInstanceState?.getString("source", null) ?: DataStoreHelper.currentHomePage
+            ?.takeIf { name -> providers().any { it.name == name } }
+        val side = dp(if (tv) 18 else 12)
+        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(side + bars.left, dp(8) + bars.top, side + bars.right, 0); insets
+        }
+        root.addView(CxHomeTabs.build(ctx, if (type == "series") 2 else 1) {
+            activity?.navigate(R.id.navigation_home)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // Title, source and count.
+        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8)) }
+        head.addView(TextView(ctx).apply {
+            text = if (type == "series") t("Semua siri", "All series") else t("Semua movie", "All movies")
+            textSize = if (tv) 24f else 21f; setTextColor(CxTheme.FG); setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        count = TextView(ctx).apply { textSize = 13f; setTextColor(CxTheme.MUTED); setPadding(dp(12), 0, 0, 0) }
+        head.addView(count, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        sourcePill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_source, iconColor = Color.rgb(52, 211, 153)) { chooseSource() }
+        sourcePill.maxWidth = dp(if (tv) 320 else 220); sourcePill.ellipsize = TextUtils.TruncateAt.END
+        head.addView(sourcePill)
+        root.addView(head)
+
+        // Filters, poster size and search.
+        val filters = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun lp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+        val search = EditText(ctx).apply {
+            hint = t("Cari tajuk…", "Search titles…"); setHintTextColor(CxTheme.MUTED); setTextColor(CxTheme.FG); textSize = 14f
+            setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            background = CxTheme.pillStates(ctx); setPadding(dp(16), dp(8), dp(16), dp(8)); minWidth = dp(170)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { query = s?.toString()?.trim().orEmpty(); refresh() }
+            })
+        }
+        filters.addView(search, lp())
+        genrePill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_genre, iconColor = Color.rgb(251, 191, 36)) { chooseGenre() }
+        yearPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_calendar, iconColor = Color.rgb(96, 165, 250)) { chooseYear() }
+        sortPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_sort, iconColor = Color.rgb(244, 114, 182)) { chooseSort() }
+        filters.addView(genrePill, lp()); filters.addView(yearPill, lp()); filters.addView(sortPill, lp())
+        filters.addView(View(ctx), LinearLayout.LayoutParams(dp(8), 1))
+        listOf(t("Kecil", "Small"), t("Sederhana", "Medium"), t("Besar", "Large")).forEachIndexed { i, label ->
+            val p = CxTheme.pill(ctx, label, i == posterSize) {
+                prefs.edit().putInt("cx_browse_size", i).apply()
+                sizePills.forEachIndexed { j, other -> CxTheme.setPillSelected(other, j == i) }
+                updateSpan(grid.width); grid.adapter?.notifyDataSetChanged()
+            }
+            sizePills += p; filters.addView(p, lp())
+        }
+        root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(filters) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+
+        layout = GridLayoutManager(ctx, 4)
+        grid = RecyclerView(ctx).apply {
+            layoutManager = this@CxBrowseFragment.layout; adapter = Adapter(); clipToPadding = false
+            setPadding(0, 0, 0, dp(24)); itemAnimator = null
+            addOnLayoutChangeListener { _, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) post { updateSpan(r - l) } }
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                    if (dy > 0 && layout.findLastVisibleItemPosition() >= shown.size - layout.spanCount * 2) loadMore()
+                }
+            })
+        }
+        progress = ProgressBar(ctx).apply { isIndeterminate = true; visibility = View.GONE }
+        status = TextView(ctx).apply { textSize = 15f; setTextColor(CxTheme.MUTED); gravity = Gravity.CENTER; setPadding(dp(24), dp(40), dp(24), dp(24)); visibility = View.GONE }
+        root.addView(FrameLayout(ctx).apply {
+            addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(progress, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        updatePills()
+        return root
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("source", source)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        ViewCompat.requestApplyInsets(view)
+        if (all.isEmpty()) reload() else refresh()
+    }
+
+    private fun updateSpan(width: Int) {
+        if (width <= 0 || !isAdded) return
+        val cell = dp(when (posterSize) { 0 -> if (tv) 112 else 96; 2 -> if (tv) 190 else 150; else -> if (tv) 146 else 118 })
+        val span = maxOf(2, width / cell)
+        if (layout.spanCount != span) { layout.spanCount = span; grid.adapter?.notifyDataSetChanged() }
+    }
+
+    private fun updatePills() {
+        sourcePill.text = t("Sumber: ", "Source: ") + (source ?: t("Semua extension", "All extensions"))
+        genrePill.text = genre ?: t("Genre", "Genre")
+        yearPill.text = year?.toString() ?: t("Tahun", "Year")
+        sortPill.text = sortNames()[sort]
+        CxTheme.setPillSelected(genrePill, genre != null)
+        CxTheme.setPillSelected(yearPill, year != null)
+    }
+
+    private fun sortNames() = listOf(t("Terkini", "Latest"), t("A – Z", "A – Z"), t("Tahun terbaru", "Newest year"))
+
+    private fun choose(title: String, names: List<String>, selected: Int, pick: (Int) -> Unit) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(title)
+            .setSingleChoiceItems(names.toTypedArray(), selected) { d, i -> d.dismiss(); pick(i) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun chooseSource() {
+        val apis = providers().map { it.name }
+        val names = listOf(t("Semua extension", "All extensions")) + apis
+        choose(t("Sumber", "Source"), names, source?.let { apis.indexOf(it) + 1 } ?: 0) { i ->
+            val next = if (i == 0) null else apis[i - 1]
+            if (next != source) { source = next; reload() }
+        }
+    }
+
+    private fun chooseGenre() {
+        val sections = all.filter { matchesType(it.item.type) }.groupingBy { it.section }.eachCount().entries.sortedByDescending { it.value }
+        val names = listOf(t("Semua genre", "All genres")) + sections.map { "${it.key}  (${it.value})" }
+        choose(t("Genre", "Genre"), names, genre?.let { g -> sections.indexOfFirst { it.key == g } + 1 } ?: 0) { i ->
+            genre = if (i == 0) null else sections[i - 1].key; refresh()
+        }
+    }
+
+    private fun chooseYear() {
+        val years = all.mapNotNull { it.year }.distinct().sortedDescending()
+        if (years.isEmpty()) {
+            com.lagradost.cloudstream3.CommonActivity.showToast(t("Sumber ini tiada maklumat tahun", "This source has no years"))
+            return
+        }
+        val names = listOf(t("Semua tahun", "All years")) + years.map { it.toString() }
+        choose(t("Tahun", "Year"), names, year?.let { years.indexOf(it) + 1 } ?: 0) { i ->
+            year = if (i == 0) null else years[i - 1]; refresh()
+        }
+    }
+
+    private fun chooseSort() = choose(t("Susun", "Sort"), sortNames(), sort) { sort = it; refresh() }
+
+    private fun reload() {
+        loading?.cancel(); loading = null
+        all.clear(); seen.clear(); page = 0; hasMore = true; genre = null; year = null
+        updatePills(); refresh(); loadMore()
+    }
+
+    private fun loadMore() {
+        if (loading?.isActive == true || !hasMore || !isAdded) return
+        val apis = providers().let { list -> source?.let { s -> list.filter { it.name == s } } ?: list }
+        if (apis.isEmpty()) {
+            hasMore = false
+            status.text = t("Tiada sumber movie. Pasang extension di Tetapan > Extension.", "No movie sources. Add extensions in Settings > Extensions.")
+            status.visibility = View.VISIBLE
+            return
+        }
+        val next = page + 1
+        progress.visibility = View.VISIBLE
+        loading = viewLifecycleOwner.lifecycleScope.launch {
+            val gate = Semaphore(4)
+            var anyNext = false
+            apis.map { api ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val result = runCatching { APIRepository(api).getMainPage(next) }.getOrNull()
+                        val pages = (result as? Resource.Success)?.value.orEmpty().filterNotNull()
+                        withContext(Dispatchers.Main) {
+                            if (!isAdded) return@withContext
+                            var added = false
+                            for (p in pages) {
+                                if (p.hasNext) anyNext = true
+                                for (list in p.items) for (item in list.list) {
+                                    val key = item.apiName + "|" + item.url
+                                    if (seen.add(key)) { all += Entry(item, list.name, all.size); added = true }
+                                }
+                            }
+                            if (added) refresh()
+                        }
+                    }
+                }
+            }.awaitAll()
+            page = next
+            hasMore = anyNext && next < 20
+            progress.visibility = View.GONE
+            refresh()
+            // Filters can leave too few titles to scroll: fetch more.
+            if (hasMore && shown.size < layout.spanCount * 3) loadMore()
+        }
+    }
+
+    private fun refresh() {
+        if (!isAdded || !::grid.isInitialized) return
+        var list = all.filter { matchesType(it.item.type) }
+        genre?.let { g -> list = list.filter { it.section == g } }
+        year?.let { y -> list = list.filter { it.year == y } }
+        if (query.isNotEmpty()) list = list.filter { it.item.name.contains(query, ignoreCase = true) }
+        list = when (sort) {
+            1 -> list.sortedBy { it.item.name.lowercase() }
+            2 -> list.sortedWith(compareByDescending<Entry> { it.year ?: 0 }.thenBy { it.order })
+            else -> list
+        }
+        shown = list
+        count.text = if (malay) "${list.size} tajuk" else "${list.size} titles"
+        grid.adapter?.notifyDataSetChanged()
+        val busy = loading?.isActive == true
+        status.visibility = if (list.isEmpty() && !busy) View.VISIBLE else View.GONE
+        if (list.isEmpty() && !busy) status.text = if (all.isEmpty()) t("Tiada tajuk dari sumber ini.", "No titles from this source.")
+            else t("Tiada tajuk sepadan dengan penapis.", "No titles match the filters.")
+        updatePills()
+    }
+
+    private inner class Holder(root: View, val poster: ImageView, val title: TextView, val badge: TextView, val sub: TextView) : RecyclerView.ViewHolder(root)
+
+    private inner class Adapter : RecyclerView.Adapter<Holder>() {
+        override fun getItemCount() = shown.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val ctx = parent.context
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(4), dp(4), dp(4), dp(8))
+                isFocusable = true; isClickable = true
+                background = android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), CxTheme.solid(ctx, Color.argb(60, 255, 255, 255), 16, Color.WHITE, 2))
+                    addState(intArrayOf(android.R.attr.state_hovered), CxTheme.solid(ctx, Color.argb(40, 255, 255, 255), 16))
+                    addState(intArrayOf(android.R.attr.state_pressed), CxTheme.solid(ctx, Color.argb(40, 255, 255, 255), 16))
+                    addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+                }
+            }
+            val frame = object : FrameLayout(ctx) {
+                override fun onMeasure(w: Int, h: Int) {
+                    val width = MeasureSpec.getSize(w)
+                    super.onMeasure(w, MeasureSpec.makeMeasureSpec(width * 3 / 2, MeasureSpec.EXACTLY))
+                }
+            }.apply {
+                background = CxTheme.solid(ctx, CxTheme.SURFACE_HIGH, 14)
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
+                    }
+                }
+            }
+            val poster = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            frame.addView(poster, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val badge = TextView(ctx).apply {
+                textSize = 10f; setTextColor(CxTheme.ON_ACCENT); setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                background = CxTheme.gradient(ctx, 8); setPadding(dp(7), dp(2), dp(7), dp(2))
+            }
+            frame.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(6), dp(6), 0, 0) })
+            card.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val title = TextView(ctx).apply {
+                textSize = 13f; setTextColor(CxTheme.FG); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(6), dp(2), 0)
+            }
+            val sub = TextView(ctx).apply { textSize = 11f; setTextColor(CxTheme.MUTED); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(2), dp(1), dp(2), 0) }
+            card.addView(title); card.addView(sub)
+            card.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            return Holder(card, poster, title, badge, sub)
+        }
+
+        override fun onBindViewHolder(h: Holder, position: Int) {
+            val e = shown.getOrNull(position) ?: return
+            val item = e.item
+            h.title.text = item.name
+            h.title.textSize = if (posterSize == 0) 12f else 13f
+            h.sub.text = listOfNotNull(e.year?.toString(), if (source == null) item.apiName else e.section).joinToString(" · ")
+            val q = item.quality?.name
+            h.badge.text = q; h.badge.visibility = if (q.isNullOrBlank()) View.GONE else View.VISIBLE
+            h.poster.loadImage(item.posterUrl, item.posterHeaders)
+            h.itemView.contentDescription = item.name
+            h.itemView.setOnClickListener { activity?.loadSearchResult(item) }
+        }
+    }
+}

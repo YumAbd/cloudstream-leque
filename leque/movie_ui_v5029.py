@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""CloudXtream V5.0.29: size settings on the real Layout screen, separate Live TV grids, side menu
+with a More sub-menu, the new Movie screens and a brighter theme.
+
+- Settings > Layout (the screen the app shows): Display size (zoom out / in), Text size and Poster
+  size (Small, Medium, Large, Largest). V5.0.26 / V5.0.28 had put them on an older screen the app
+  no longer opens. Also "Tema alam semula jadi" (the new background, on by default).
+- Side menu (landscape / TV): Live TV, Movie, Search, Radio and "More"; More opens a sub-menu with
+  coloured icons for Library, Downloads and Settings (as the phone bar already did).
+- Every menu icon is an outline icon in its own colour; the selected one sits on a soft pill.
+- Movie home: pill tabs Utama / Semua Movie / Siri / Kegemaran. "Semua Movie" and "Siri" open a
+  poster grid of every title of the source (or of all extensions) with genre, year, sort, search
+  and three poster sizes.
+- A calm nature background behind the main screens (Movie, Live TV, Radio, Search, Library,
+  Downloads) with pill shaped, gradient controls.
+- Live TV: the category grid and the channel grid each have their own size.
+"""
+from pathlib import Path
+import shutil
+import sys
+ROOT=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path("upstream").resolve()
+HERE=Path(__file__).resolve().parent
+files={}
+def read(path):
+    return files[path] if path in files else (ROOT/path).read_text(encoding="utf8")
+def patch(path,before,after):
+    current=read(path)
+    count=current.count(before)
+    if count!=1: sys.exit("FAIL: V5.0.29 anchor count="+str(count)+" in "+path+": "+before[:70])
+    files[path]=current.replace(before,after,1)
+
+src="app/src/main/java/com/lagradost/cloudstream3/"
+res="app/src/main/res/"
+# (The Live TV sources are copied by live_tv_v5024.py from this same folder, so its changes are in.)
+for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt")):
+    files[src+dest]=(HERE/"android"/name).read_text(encoding="utf8")
+binaries={res+"drawable-nodpi/cx_bg_nature.webp":HERE/"android"/"res"/"cx_bg_nature.webp"}
+
+# Outline icons (24dp, white stroke; each place tints them in its own colour).
+OUTLINE={
+ 'cx_o_live':'M5,7h14a2,2 0 0,1 2,2v9a2,2 0 0,1 -2,2H5a2,2 0 0,1 -2,-2V9a2,2 0 0,1 2,-2z M8,3l4,4l4,-4',
+ 'cx_o_movie':'M4,5h16a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1V6a1,1 0 0,1 1,-1z M3,9h18 M7,5l2,4 M12,5l2,4 M17,5l2,4',
+ 'cx_o_home':'M4,11l8,-7l8,7 M6,9.5V20h12V9.5 M10,20v-5h4v5',
+ 'cx_o_series':'M3,6h14a1,1 0 0,1 1,1v10a1,1 0 0,1 -1,1H3a1,1 0 0,1 -1,-1V7a1,1 0 0,1 1,-1z M21,8v8 M8.5,9.5v5l4,-2.5z',
+ 'cx_o_heart':'M12,20c0,0 -7,-4.4 -8.6,-9.1C2.3,7.6 4.4,4.5 7.6,4.5c1.9,0 3.4,1.1 4.4,2.6c1,-1.5 2.5,-2.6 4.4,-2.6c3.2,0 5.3,3.1 4.2,6.4C19,15.6 12,20 12,20z',
+ 'cx_o_search':'M10.5,4a6.5,6.5 0 1,0 0,13a6.5,6.5 0 1,0 0,-13z M15.5,15.5L20.5,20.5',
+ 'cx_o_radio':'M4,9h16a1,1 0 0,1 1,1v9a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1v-9a1,1 0 0,1 1,-1z M6,9l11,-5 M8.5,12a2.5,2.5 0 1,0 0,5a2.5,2.5 0 1,0 0,-5z M14,13h4 M14,16h4',
+ 'cx_o_more':'M12,4.5a1.5,1.5 0 1,0 0,3a1.5,1.5 0 1,0 0,-3z M12,10.5a1.5,1.5 0 1,0 0,3a1.5,1.5 0 1,0 0,-3z M12,16.5a1.5,1.5 0 1,0 0,3a1.5,1.5 0 1,0 0,-3z',
+ 'cx_o_library':'M6,4h12a1,1 0 0,1 1,1v15l-7,-4l-7,4V5a1,1 0 0,1 1,-1z',
+ 'cx_o_download':'M12,4v11 M7,10l5,5l5,-5 M5,20h14',
+ 'cx_o_settings':'M4,7h9 M17,7h3 M15,5v4 M4,17h3 M11,17h9 M9,15v4 M4,12h4 M12,12h8 M10,10v4',
+ 'cx_o_source':'M4,6h16 M4,12h16 M4,18h9 M16,17l2,2l4,-4',
+ 'cx_o_genre':'M4,4h7l9,9l-7,7l-9,-9z M8.5,7.5a1,1 0 1,0 0,2a1,1 0 1,0 0,-2z',
+ 'cx_o_calendar':'M5,6h14a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1V7a1,1 0 0,1 1,-1z M4,10h16 M8,4v4 M16,4v4',
+ 'cx_o_sort':'M7,4v16 M3.5,16.5L7,20l3.5,-3.5 M13,6h8 M13,11h6 M13,16h4',
+}
+for name,path in OUTLINE.items():
+    files[res+"drawable/"+name+".xml"]=('<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+        '    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8"\n'
+        '        android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="'+path+'"/>\n</vector>\n')
+
+def item(i,icon,title): return '        <item android:id="@+id/'+i+'" android:icon="@drawable/'+icon+'" android:title="'+title+'" />\n'
+HEAD='<?xml version="1.0" encoding="utf-8"?>\n<menu xmlns:android="http://schemas.android.com/apk/res/android">\n'
+MAIN=item("navigation_live","cx_o_live","Live TV")+item("navigation_home","cx_o_movie","Filem")+\
+    item("navigation_search","cx_o_search","@string/title_search")+item("navigation_radio","cx_o_radio","Radio")+item("navigation_cx_more","cx_o_more","Lagi")
+if 'navigation_library' not in read(res+"menu/cx_rail_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected cx_rail_menu.xml")
+files[res+"menu/cx_rail_menu.xml"]=HEAD+MAIN+"</menu>\n"
+if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected bottom_nav_menu.xml")
+files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
+
+# "Semua Movie" / "Siri" screen.
+patch(res+"navigation/mobile_navigation.xml",'''    <fragment
+        android:id="@+id/navigation_live"''','''    <fragment
+        android:id="@+id/navigation_cx_browse"
+        android:name="com.lagradost.cloudstream3.ui.home.CxBrowseFragment"
+        android:label="Semua"
+        app:enterAnim="@anim/enter_anim"
+        app:exitAnim="@anim/exit_anim"
+        app:popEnterAnim="@anim/enter_anim"
+        app:popExitAnim="@anim/exit_anim" />
+
+    <fragment
+        android:id="@+id/navigation_live"''')
+
+p=src+"MainActivity.kt"
+patch(p,"""        val isNavVisible = listOf(
+            R.id.navigation_home,""","""        val isNavVisible = listOf(
+            R.id.navigation_home,
+            R.id.navigation_cx_browse,""")
+for item_id in ("navigation_library","navigation_downloads","navigation_settings"):
+    patch(p,"                    navRailView.menu.findItem(R.id."+item_id+")?.isChecked = true\n",
+            "                    (navRailView.menu.findItem(R.id."+item_id+") ?: navRailView.menu.findItem(R.id.navigation_cx_more))?.isChecked = true\n")
+patch(p,"""    /** Phone bar "More" (V5.0.24): Library, Downloads and Settings. */
+    private fun showCxMore(navController: NavController) {
+        val anchor = binding?.navView?.findViewById<View>(R.id.navigation_cx_more) ?: binding?.navView ?: return
+        val popup = androidx.appcompat.widget.PopupMenu(this, anchor)
+        popup.menu.add(0, R.id.navigation_library, 0, getString(R.string.library))
+        popup.menu.add(0, R.id.navigation_downloads, 1, getString(R.string.title_downloads))
+        popup.menu.add(0, R.id.navigation_settings, 2, getString(R.string.title_settings))
+        popup.setOnMenuItemClickListener { lastNavTime = 0L; onNavDestinationSelected(it, navController); true }
+        popup.show()
+    }
+""","""    /** "More" (V5.0.24 phone bar, V5.0.29 also the side menu): Library, Downloads and Settings. */
+    private fun showCxMore(navController: NavController) {
+        val rail = binding?.navRailView?.takeIf { it.isVisible && it.width > 0 }
+        val anchor = rail?.findViewById<View>(R.id.navigation_cx_more)
+            ?: binding?.navView?.findViewById<View>(R.id.navigation_cx_more) ?: rail ?: binding?.navView ?: return
+        val entries = listOf(
+            com.lagradost.cloudstream3.ui.CxTheme.MoreEntry(R.id.navigation_library, R.drawable.cx_o_library, getString(R.string.library)),
+            com.lagradost.cloudstream3.ui.CxTheme.MoreEntry(R.id.navigation_downloads, R.drawable.cx_o_download, getString(R.string.title_downloads)),
+            com.lagradost.cloudstream3.ui.CxTheme.MoreEntry(R.id.navigation_settings, R.drawable.cx_o_settings, getString(R.string.title_settings)),
+        )
+        com.lagradost.cloudstream3.ui.CxTheme.showMore(this, anchor, rail != null, entries) { id ->
+            lastNavTime = 0L
+            val popup = androidx.appcompat.widget.PopupMenu(this, anchor)
+            onNavDestinationSelected(popup.menu.add(0, id, 0, ""), navController)
+        }
+    }
+""")
+patch(p,"""                    R.id.navigation_library,
+                    R.id.navigation_settings,
+                )) {
+                    fromView.findViewById<View?>(focusView)?.nextFocusRightId = targetView""","""                    R.id.navigation_library,
+                    R.id.navigation_settings,
+                    R.id.navigation_cx_more,
+                )) {
+                    fromView.findViewById<View?>(focusView)?.nextFocusRightId = targetView""")
+patch(p,"""            rail.findViewById<View?>(R.id.navigation_settings)?.nextFocusDownId =""",
+        """            (rail.findViewById<View?>(R.id.navigation_cx_more) ?: rail.findViewById<View?>(R.id.navigation_settings))?.nextFocusDownId =""")
+patch(p,"""                R.id.navigation_downloads,
+                R.id.navigation_settings
+            )) {""","""                R.id.navigation_downloads,
+                R.id.navigation_settings,
+                R.id.navigation_cx_more
+            )) {""")
+patch(p,"""        val rail = binding?.navRailView
+        if (rail != null) {
+            com.lagradost.cloudstream3.ui.CxScreen.fitRail(rail)""","""        com.lagradost.cloudstream3.ui.CxTheme.apply(this, binding?.navRailView, binding?.navView)
+        val rail = binding?.navRailView
+        if (rail != null) {
+            com.lagradost.cloudstream3.ui.CxScreen.fitRail(rail)""")
+
+p=src+"ui/home/HomeFragment.kt"
+patch(p,"""            R.id.navigation_library,
+            R.id.navigation_settings,
+        )) {
+            rail.findViewById<View>(focusView)?.nextFocusRightId = target""","""            R.id.navigation_library,
+            R.id.navigation_settings,
+            R.id.navigation_live,
+            R.id.navigation_radio,
+            R.id.navigation_cx_more,
+        )) {
+            rail.findViewById<View>(focusView)?.nextFocusRightId = target""")
+
+# Pill tabs at the top of the Movie home.
+p=src+"ui/home/HomeParentItemAdapterPreview.kt"
+patch(p,"""        ) else FragmentHomeHeadBinding.inflate(inflater, parent, false)
+""","""        ) else FragmentHomeHeadBinding.inflate(inflater, parent, false)
+        (binding.root as? ViewGroup)?.let { com.lagradost.cloudstream3.ui.home.CxHomeTabs.addTo(it, binding is FragmentHomeHeadTvBinding) }
+""")
+# The phone header lets the background picture through.
+patch(res+"layout/fragment_home_head.xml",'''    android:background="?attr/primaryBlackBackground"
+    android:orientation="vertical">''','''    android:background="@android:color/transparent"
+    android:orientation="vertical">''')
+
+p=src+"ui/settings/SettingsUIScreen.kt"
+patch(p,"""import com.mihon.presentation.settings.SearchableSettings
+""","""import com.mihon.presentation.settings.SearchableSettings
+import com.mihon.presentation.settings.collectAsState
+""")
+patch(p,"""    override fun getPreferences(): List<Preference> {
+        val settings = rememberAppSettings()
+""","""    override fun getPreferences(): List<Preference> {
+        val settings = rememberAppSettings()
+        val cxContext = androidx.compose.ui.platform.LocalContext.current
+        val cxScreen = com.lagradost.cloudstream3.ui.CxScreen
+        val cxMs = cxScreen.malay(cxContext)
+        val cxDisplay = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(cxScreen.displayName(cxContext)) }
+        val cxFont = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(cxScreen.fontName(cxContext)) }
+        val cxNature = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.lagradost.cloudstream3.ui.CxTheme.enabled(cxContext)) }
+""")
+patch(p,"""                        onValueChanged = { newValue ->
+                            settings.ui.layout.set(newValue) // We need to set before we recreate
+                            safe {
+                                activity?.updateTv()
+                                activity?.recreate()
+                            }
+                            return@ListPreference false
+                        }),""","""                        onValueChanged = { newValue ->
+                            settings.ui.layout.set(newValue) // We need to set before we recreate
+                            safe {
+                                activity?.updateTv()
+                                activity?.recreate()
+                            }
+                            return@ListPreference false
+                        }),
+                    // Zoom of the whole interface and of the text, inside the screen's edges.
+                    Preference.PreferenceItem.TextPreference(
+                        title = if (cxMs) "Saiz paparan (zoom)" else "Display size (zoom)",
+                        subtitle = cxDisplay.value,
+                        icon = painterResource(R.drawable.baseline_grid_view_24),
+                        onClick = { activity?.let { a -> cxScreen.chooseDisplay(a) { cxDisplay.value = cxScreen.displayName(a) } } },
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = if (cxMs) "Saiz tulisan" else "Text size",
+                        subtitle = cxFont.value,
+                        icon = painterResource(R.drawable.title_24px),
+                        onClick = { activity?.let { a -> cxScreen.chooseFont(a) { cxFont.value = cxScreen.fontName(a) } } },
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = if (cxMs) "Tema alam semula jadi" else "Nature theme",
+                        subtitle = if (cxNature.value) (if (cxMs) "Hidup: latar pemandangan, butang pil berwarna" else "On: landscape background, coloured pill buttons")
+                            else (if (cxMs) "Mati: latar gelap biasa" else "Off: plain dark background"),
+                        icon = painterResource(R.drawable.baseline_grid_view_24),
+                        onClick = {
+                            val on = !cxNature.value
+                            com.lagradost.cloudstream3.ui.CxTheme.setEnabled(cxContext, on)
+                            cxNature.value = on
+                            activity?.recreate()
+                        },
+                    ),""")
+patch(p,"""                    Preference.PreferenceItem.SliderPreference(
+                        preference = settings.ui.posterSize,
+                        title = stringResource(R.string.poster_size_settings),
+                        subtitle = stringResource(R.string.poster_size_settings_des),
+                        valueRange = 0..15,
+                        icon = painterResource(R.drawable.baseline_grid_view_24),
+                        onValueChanged = { newValue ->
+                            HomeChildItemAdapter.sharedPool.clear()
+                            ParentItemAdapter.sharedPool.clear()
+                            SearchAdapter.sharedPool.clear()
+                            activity?.let { HomeChildItemAdapter.updatePosterSize(it, newValue) }
+                            settings.ui.posterSize.set(newValue)
+                            return@SliderPreference false
+                        }),""","""                    // Poster size: four simple choices (Small shows more posters per row).
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.poster_size_settings),
+                        subtitle = cxScreen.posterNames(cxMs)[cxScreen.posterIndex(settings.ui.posterSize.collectAsState().value)],
+                        icon = painterResource(R.drawable.baseline_grid_view_24),
+                        onClick = {
+                            activity?.let { a ->
+                                cxScreen.choose(a, a.getString(R.string.poster_size_settings), cxScreen.posterNames(cxMs), cxScreen.posterIndex(settings.ui.posterSize.get())) { i ->
+                                    val value = cxScreen.POSTER_STEPS[i]
+                                    HomeChildItemAdapter.sharedPool.clear()
+                                    ParentItemAdapter.sharedPool.clear()
+                                    SearchAdapter.sharedPool.clear()
+                                    HomeChildItemAdapter.updatePosterSize(a, value)
+                                    settings.ui.posterSize.set(value)
+                                }
+                            }
+                        },
+                    ),""")
+
+for path,source in files.items():
+    target=ROOT/path
+    target.parent.mkdir(parents=True,exist_ok=True)
+    target.write_text(source,encoding="utf8")
+for path,source in binaries.items():
+    target=ROOT/path
+    target.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(source,target)
+print("PASS: V5.0.29",len(files)+len(binaries),"files")
