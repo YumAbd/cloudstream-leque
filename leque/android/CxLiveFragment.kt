@@ -309,8 +309,9 @@ class CxLiveFragment : Fragment() {
 
     private fun updateSpan(widthPx: Int) {
         if (widthPx <= 0 || !isAdded) return
-        val cell = dp(if (showingCategories) 170 else if (tv) 150 else 112)
-        val span = maxOf(if (showingCategories) 2 else 3, widthPx / cell)
+        val scale = CxLive.gridScale(requireContext())
+        val cell = (dp(if (showingCategories) 170 else if (tv) 150 else 112) * scale).toInt()
+        val span = maxOf(if (showingCategories) 2 else if (scale > 1.2f) 2 else 3, widthPx / cell)
         if (gridLayout.spanCount != span) { gridLayout.spanCount = span; grid.adapter?.notifyDataSetChanged(); grid.requestLayout() }
     }
 
@@ -673,7 +674,7 @@ class CxLiveFragment : Fragment() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
                 setPadding(dp(8), dp(8), dp(8), dp(10))
-                addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (viewType == 1) 92 else if (tv) 88 else 76)))
+                addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (dp(if (viewType == 1) 92 else if (tv) 88 else 76) * CxLive.gridScale(ctx)).toInt()))
                 addView(name); addView(sub)
                 background = states(16); isFocusable = true; isClickable = true; isLongClickable = true
             }

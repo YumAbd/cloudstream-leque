@@ -142,8 +142,29 @@ class CxLivePlayerActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         video = PlayerView(this).apply { useController = false; setShutterBackgroundColor(Color.BLACK); keepScreenOn = true }
         root.addView(video, FrameLayout.LayoutParams(-1, -1))
-        // Tap anywhere: show or hide the channel bar.
-        root.addView(View(this).apply { setOnClickListener { if (panelsOpen()) closePanels() else toggleBar() } }, FrameLayout.LayoutParams(-1, -1))
+        // Tap anywhere: show or hide the channel bar. Swipe (touch screens): right to left = previous
+        // channel, left to right = next channel.
+        val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent) = true
+            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                if (panelsOpen()) closePanels() else toggleBar(); return true
+            }
+            override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+                val start = e1 ?: return false
+                val dx = e2.x - start.x
+                val dy = e2.y - start.y
+                if (panelsOpen() || kotlin.math.abs(dx) < dp(80) || kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.5f || kotlin.math.abs(vx) < dp(200)) return false
+                step(if (dx < 0) -1 else 1)
+                return true
+            }
+        })
+        root.addView(View(this).apply {
+            isClickable = true
+            setOnTouchListener { _, event -> gestures.onTouchEvent(event) }
+            // Accessibility (TalkBack) taps come here; touches are read by the gestures above.
+            setOnClickListener { if (panelsOpen()) closePanels() else toggleBar() }
+            contentDescription = t("Tekan: menu saluran. Leret: tukar saluran", "Tap: channel menu. Swipe: change channel")
+        }, FrameLayout.LayoutParams(-1, -1))
 
         spinner = ProgressBar(this).apply { isIndeterminate = true; indeterminateTintList = ColorStateList.valueOf(accent) }
         root.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))

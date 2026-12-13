@@ -366,6 +366,16 @@ object CxLive {
         prefs(context).getString("default_source", null)?.takeIf { it in ids } ?: "official".takeIf { it in ids } ?: ids.firstOrNull()
 
     /** Live TV plays in the CloudXtream Live TV player, or in the app's movie player ("classic"). */
+    /** Live TV / Radio grid tile size (Settings > Live TV): 0 small, 1 normal, 2 large. */
+    fun gridSize(context: Context) = prefs(context).getInt("grid_size", 1).coerceIn(0, 2)
+    fun setGridSize(context: Context, size: Int) = prefs(context).edit().putInt("grid_size", size.coerceIn(0, 2)).apply()
+    fun gridScale(context: Context) = when (gridSize(context)) { 0 -> 0.75f; 2 -> 1.35f; else -> 1f }
+    fun gridSizeName(context: Context) = when (gridSize(context)) {
+        0 -> CxLiveManage.t(context, "Kecil (lebih banyak saluran setiap baris)", "Small (more channels per row)")
+        2 -> CxLiveManage.t(context, "Besar", "Large")
+        else -> CxLiveManage.t(context, "Sederhana", "Medium")
+    }
+
     fun classicPlayer(context: Context) = prefs(context).getBoolean("classic_player", false)
     fun setClassicPlayer(context: Context, on: Boolean) = prefs(context).edit().putBoolean("classic_player", on).apply()
 
@@ -834,10 +844,18 @@ object CxLogos {
 /**
  * Radio player (V5.0.24): plays a station without opening the full-screen player, like a music app,
  * and keeps playing while the user moves to other menus. One station at a time.
+ *
+ * V5.0.28: keeps playing with the screen locked or the app minimised (a media notification with
+ * play / pause, see [CxRadioService]; Settings > Live TV > Radio in the background), and stops by
+ * itself when a film, episode or TV channel starts.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object CxRadio {
     enum class State { LOADING, PLAYING, PAUSED, ERROR }
+
+    private const val KEY_BACKGROUND = "cx_radio_background"
+    fun background(c: Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(c).getBoolean(KEY_BACKGROUND, true)
+    fun setBackground(c: Context, on: Boolean) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(c).edit().putBoolean(KEY_BACKGROUND, on).apply()
 
     @Volatile var current: LiveChannel? = null
         private set
@@ -845,8 +863,12 @@ object CxRadio {
         private set
     /** Called on the main thread when the station or state changes (the Radio screen's mini player). */
     var listener: (() -> Unit)? = null
+    /** The media notification's service, told when the radio stops. */
+    internal var onStopped: (() -> Unit)? = null
 
     private var player: androidx.media3.exoplayer.ExoPlayer? = null
+    internal val playerOrNull get() = player
+    private var controller: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private fun changed() { main.post { listener?.invoke() } }
 
@@ -855,6 +877,8 @@ object CxRadio {
             .setUsage(androidx.media3.common.C.USAGE_MEDIA)
             .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
         .setHandleAudioBecomingNoisy(true)
+        // Keeps the CPU and Wi-Fi awake while the screen is off, so the stream does not stall.
+        .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
         .build().apply {
             addListener(object : androidx.media3.common.Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -873,19 +897,34 @@ object CxRadio {
 
     /** Must be called on the main thread. */
     fun play(context: Context, c: LiveChannel) {
-        val p = player ?: build(context.applicationContext).also { player = it }
+        val app = context.applicationContext
+        watchApp(app)
+        val p = player ?: build(app).also { player = it }
         current = c; state = State.LOADING
         val headers = HashMap<String, String>()
         c.referer?.let { headers["Referer"] = it }
         val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
             .setUserAgent(c.userAgent ?: "CloudXtream/1.0").setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000).setDefaultRequestProperties(headers)
-        val item = androidx.media3.common.MediaItem.Builder().setUri(c.url)
+        val meta = androidx.media3.common.MediaMetadata.Builder().setTitle(c.name).setArtist("CloudXtream Radio")
+            .setDisplayTitle(c.name).setStation(c.name)
+            .apply { c.logo?.takeIf { it.startsWith("http") }?.let { setArtworkUri(Uri.parse(it)) } }.build()
+        val item = androidx.media3.common.MediaItem.Builder().setUri(c.url).setMediaMetadata(meta)
             .apply { if (c.url.contains(".m3u8")) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaSource(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(http).createMediaSource(item))
         p.prepare()
         p.playWhenReady = true
+        connectService(app)
         changed()
+    }
+
+    /** The media notification (and the foreground service that keeps the radio alive in the background). */
+    private fun connectService(app: Context) {
+        if (controller != null) return
+        runCatching {
+            val token = androidx.media3.session.SessionToken(app, android.content.ComponentName(app, CxRadioService::class.java))
+            controller = androidx.media3.session.MediaController.Builder(app, token).buildAsync()
+        }.onFailure { android.util.Log.w("CxRadio", "media notification not started: $it") }
     }
 
     fun toggle() {
@@ -898,11 +937,81 @@ object CxRadio {
         changed()
     }
 
-    /** Stops and frees the player (also when a TV channel or video starts). */
+    /** Stops and frees the player (also when a TV channel or video starts). Any thread. */
     fun stop() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { main.post { stop() }; return }
+        if (player == null && current == null) return
+        onStopped?.invoke()
+        controller?.let { androidx.media3.session.MediaController.releaseFuture(it) }
+        controller = null
         player?.let { it.stop(); it.release() }
         player = null
         current = null; state = State.PAUSED
         changed()
+    }
+
+    // Radio in the background switched off: pause when the last screen of the app is left.
+    private var watching = false
+    private var started = 0
+    private fun watchApp(app: Context) {
+        if (watching) return
+        val application = app as? android.app.Application ?: return
+        watching = true
+        application.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: android.app.Activity) { started++ }
+            override fun onActivityStopped(a: android.app.Activity) {
+                started = (started - 1).coerceAtLeast(0)
+                if (started == 0 && !a.isChangingConfigurations && !background(a)) player?.let { if (it.playWhenReady) toggle() }
+            }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
+    }
+}
+
+/**
+ * The radio's media notification (play / pause, station name and logo). Being a playback service is
+ * what lets Android keep the radio going with the screen locked or the app in the background.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class CxRadioService : androidx.media3.session.MediaSessionService() {
+    private var session: androidx.media3.session.MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        CxRadio.onStopped = { release(); stopSelf() }
+    }
+
+    /** The session wraps the radio's own player; made when the radio connects (again after a stop). */
+    override fun onGetSession(controllerInfo: androidx.media3.session.MediaSession.ControllerInfo): androidx.media3.session.MediaSession? {
+        val player = CxRadio.playerOrNull ?: return null
+        session?.takeIf { it.player === player }?.let { return it }
+        release()
+        CxRadio.onStopped = { release(); stopSelf() }
+        val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            android.app.PendingIntent.getActivity(this, 0, it, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        return androidx.media3.session.MediaSession.Builder(this, player).setId("cx-radio-" + System.identityHashCode(player))
+            .apply { open?.let { setSessionActivity(it) } }.build().also { session = it }
+    }
+
+    /** Swiping the app away: keep playing only while the radio is actually on. */
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        val player = session?.player
+        if (player == null || !player.playWhenReady || !CxRadio.background(this)) CxRadio.stop()
+    }
+
+    private fun release() {
+        session?.release()
+        session = null
+    }
+
+    override fun onDestroy() {
+        CxRadio.onStopped = null
+        release()
+        super.onDestroy()
     }
 }

@@ -13,15 +13,28 @@ import kotlin.math.roundToInt
  * Screen fit for small, dense screens (car AI boxes and car head units: 1280x720 or 1920x720 shown at
  * phone density, so everything looks large and the side menu runs off the screen).
  *
- * "Display size" (Settings > Layout): Auto, or a fixed scale. Auto only shrinks screens whose natural
- * orientation is landscape (car units, TV boxes, tablets) and that are less than 480dp tall; phones
- * keep their size.
+ * "Display size" (Settings > Layout): Auto, or a fixed zoom from 60% to 130%. Auto only shrinks screens
+ * whose natural orientation is landscape (car units, TV boxes, tablets) and that are less than 480dp
+ * tall; phones keep their size. "Text size" zooms the text alone. Both zoom what is drawn inside the
+ * screen: the screen's edges (and the overscan setting) stay as they are.
  */
 object CxScreen {
     const val KEY = "cx_ui_scale"
-    val CHOICES = listOf("auto", "0.7", "0.8", "0.9", "1.0", "1.15")
-    fun names(ms: Boolean) = if (ms) listOf("Auto (ikut skrin)", "Paling kecil (70%)", "Kecil (80%)", "Sederhana (90%)", "Biasa (100%)", "Besar (115%)")
-        else listOf("Auto (fit the screen)", "Smallest (70%)", "Small (80%)", "Medium (90%)", "Normal (100%)", "Large (115%)")
+    val CHOICES = listOf("auto", "0.6", "0.7", "0.8", "0.9", "1.0", "1.1", "1.2", "1.3")
+    fun names(ms: Boolean) = listOf(if (ms) "Auto (ikut skrin)" else "Auto (fit the screen)") +
+        CHOICES.drop(1).map { v -> (v.toFloat() * 100).roundToInt().let { p -> "$p%" + when (p) {
+            100 -> if (ms) " (biasa)" else " (normal)"
+            in 0..99 -> if (ms) " · zoom keluar" else " · zoom out"
+            else -> if (ms) " · zoom masuk" else " · zoom in"
+        } } }
+
+    const val FONT_KEY = "cx_font_scale"
+    val FONT_CHOICES = listOf("0.85", "1.0", "1.15", "1.3", "1.5")
+    fun fontNames(ms: Boolean) = if (ms) listOf("Kecil (85%)", "Biasa (100%)", "Besar (115%)", "Lebih besar (130%)", "Paling besar (150%)")
+        else listOf("Small (85%)", "Normal (100%)", "Large (115%)", "Larger (130%)", "Largest (150%)")
+    fun fontChoice(context: Context): String =
+        runCatching { PreferenceManager.getDefaultSharedPreferences(context).getString(FONT_KEY, "1.0") }.getOrNull() ?: "1.0"
+    private fun fontFactor(context: Context) = fontChoice(context).toFloatOrNull()?.coerceIn(0.7f, 1.6f) ?: 1f
 
     fun choice(context: Context): String =
         runCatching { PreferenceManager.getDefaultSharedPreferences(context).getString(KEY, "auto") }.getOrNull() ?: "auto"
@@ -44,11 +57,14 @@ object CxScreen {
         landscape != turned
     }.getOrDefault(false)
 
-    /** [base] with the chosen density; activities pass it to super.attachBaseContext. */
+    /** [base] with the chosen display and text size; activities pass it to super.attachBaseContext. */
     fun wrap(base: Context): Context = runCatching {
         val f = factor(base)
-        if (f in 0.99f..1.01f) return base
+        val font = fontFactor(base)
+        if (f in 0.99f..1.01f && font in 0.99f..1.01f) return base
         val config = Configuration(base.resources.configuration)
+        config.fontScale = config.fontScale * font
+        if (f in 0.99f..1.01f) return base.createConfigurationContext(config)
         val dpi = (config.densityDpi * f).roundToInt().coerceAtLeast(100)
         val ratio = config.densityDpi.toFloat() / dpi
         config.densityDpi = dpi
@@ -59,24 +75,49 @@ object CxScreen {
     }.getOrDefault(base)
 
     /**
-     * The side menu fits the screen height: shorter items when there is not enough room, so every
-     * icon (and the profile button under them) stays on screen.
+     * The side menu fits the screen height. Nothing changes while every item fits (TV boxes keep
+     * their usual menu); when the last item would run past the bottom (short car screens), the
+     * spacing goes first, then the items get shorter, so every icon and the profile button stay on
+     * screen.
      */
     fun fitRail(rail: NavigationRailView) {
         val density = rail.resources.displayMetrics.density
         fun dp(v: Int) = (v * density).roundToInt()
+        val ids = intArrayOf(
+            com.lagradost.cloudstream3.R.id.navigation_live, com.lagradost.cloudstream3.R.id.navigation_home,
+            com.lagradost.cloudstream3.R.id.navigation_search, com.lagradost.cloudstream3.R.id.navigation_radio,
+            com.lagradost.cloudstream3.R.id.navigation_library, com.lagradost.cloudstream3.R.id.navigation_downloads,
+            com.lagradost.cloudstream3.R.id.navigation_settings,
+        )
         var fittedHeight = -1
-        rail.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
-            if (bottom - top == fittedHeight || bottom <= top) return@addOnLayoutChangeListener
-            fittedHeight = bottom - top
-            val items = (0 until rail.menu.size()).count { rail.menu.getItem(it).isVisible }.coerceAtLeast(1)
-            val footer = rail.findViewById<View?>(com.lagradost.cloudstream3.R.id.nav_footer_root)?.takeIf { it.visibility == View.VISIBLE }?.let { dp(56) } ?: 0
-            val room = bottom - top - v.paddingTop - v.paddingBottom - footer - dp(8)
-            val each = (room / items).coerceIn(dp(34), dp(56))
-            val spacing = if (each < dp(52)) 0 else rail.itemSpacing
-            if (rail.itemMinimumHeight != each || rail.itemSpacing != spacing) v.post {
-                rail.itemMinimumHeight = each
-                rail.itemSpacing = spacing
+        rail.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val height = bottom - top
+            if (height <= 0 || height == fittedHeight) return@addOnLayoutChangeListener
+            rail.post {
+                runCatching {
+                    val items = ids.mapNotNull { id -> rail.findViewById<View?>(id)?.takeIf { it.visibility == View.VISIBLE && it.height > 0 } }
+                    if (items.isEmpty()) return@post
+                    fittedHeight = height
+                    fun yIn(v: View): Int { var y = 0; var cur: View? = v; while (cur != null && cur !== rail) { y += cur.top; cur = cur.parent as? View }; return y }
+                    val footer = rail.findViewById<View?>(com.lagradost.cloudstream3.R.id.nav_footer_root)?.takeIf { it.visibility == View.VISIBLE && it.height > 0 }
+                    val limit = (footer?.let { yIn(it) } ?: (rail.height - rail.paddingBottom)) - dp(4)
+                    val last = yIn(items.last()) + items.last().height
+                    val overflow = last - limit
+                    if (overflow <= 0) return@post
+                    // Too tall: no spacing, then shorter items (never below 32dp).
+                    val count = items.size
+                    val itemNow = items.maxOf { it.height }
+                    val room = limit - rail.paddingTop
+                    val each = (room / count).coerceIn(dp(32), itemNow)
+                    rail.itemSpacing = 0
+                    if (each < itemNow) {
+                        rail.itemMinimumHeight = each
+                        // The items' own padding sets how short they can get.
+                        runCatching { rail.itemPaddingTop = 0; rail.itemPaddingBottom = 0 }
+                        if (each < dp(44)) runCatching { rail.itemIconSize = dp(20) }
+                    }
+                    rail.requestLayout()
+                }
             }
         }
     }
