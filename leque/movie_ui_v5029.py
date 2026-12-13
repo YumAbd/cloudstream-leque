@@ -32,7 +32,7 @@ def patch(path,before,after):
 src="app/src/main/java/com/lagradost/cloudstream3/"
 res="app/src/main/res/"
 # (The Live TV sources are copied by live_tv_v5024.py from this same folder, so its changes are in.)
-for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt"),("CxHome.kt","ui/home/CxHome.kt")):
+for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt"),("CxHome.kt","ui/home/CxHome.kt"),("CxMainCache.kt","ui/CxMainCache.kt")):
     files[src+dest]=(HERE/"android"/name).read_text(encoding="utf8")
 binaries={res+"drawable-nodpi/cx_bg_nature.webp":HERE/"android"/"res"/"cx_bg_nature.webp"}
 
@@ -81,6 +81,78 @@ if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("F
 files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
 # The More item left the menu, but code still refers to its id.
 files[res+"values/cx_ids.xml"]='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <item name="navigation_cx_more" type="id" />\n</resources>\n'
+
+# V5.0.27-prerelease_v7: Movie lists are cached on the phone (see CxMainCache): used as they are for
+# 5 minutes, then fetched again; choosing an extension or Reload fetches fresh; failures fall back.
+p=src+"ui/APIRepository.kt"
+patch(p,"""    suspend fun getMainPage(page: Int, nameIndex: Int? = null): Resource<List<HomePageResponse?>> {
+""","""    suspend fun getMainPage(page: Int, nameIndex: Int? = null): Resource<List<HomePageResponse?>> {
+        val cxCache = com.lagradost.cloudstream3.ui.CxMainCache
+        val cached = runCatching { cxCache.read(api, page, nameIndex) }.getOrNull()
+        if (cached != null && cached.fresh(api.name)) {
+            cxCache.served(api.name, page, nameIndex, cached.savedAt)
+            return Resource.Success(cached.data)
+        }
+        val result = cxNetMainPage(page, nameIndex)
+        if (result is Resource.Success) {
+            runCatching { cxCache.write(api, page, nameIndex, result.value) }
+            cxCache.served(api.name, page, nameIndex, System.currentTimeMillis())
+        } else if (cached != null) {
+            // The extension failed (or no connection): show the last lists, try again later.
+            cxCache.served(api.name, page, nameIndex, System.currentTimeMillis())
+            return Resource.Success(cached.data)
+        }
+        return result
+    }
+
+    private suspend fun cxNetMainPage(page: Int, nameIndex: Int?): Resource<List<HomePageResponse?>> {
+""")
+p=src+"ui/home/HomeViewModel.kt"
+patch(p,"""        ioSafe {
+            //println("trying to load $preferredApiName")
+""","""        ioSafe {
+            //println("trying to load $preferredApiName")
+            // Chosen by the user (new extension, Reload): fetch fresh, not from the cache.
+            if (fromUI && forceReload) com.lagradost.cloudstream3.ui.CxMainCache.invalidate(preferredApiName)
+""")
+patch(p,"""        _page.postValue(Resource.Loading())
+        _preview.postValue(Resource.Loading())
+        // cancel the current preview expand as that is no longer relevant""","""        val cxQuietNow = cxQuiet
+        cxQuiet = false
+        if (!cxQuietNow) {
+            _page.postValue(Resource.Loading())
+            _preview.postValue(Resource.Loading())
+        }
+        // cancel the current preview expand as that is no longer relevant""")
+patch(p,"""            is Resource.Failure -> {
+                @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
+                _page.postValue(data!!)
+                @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
+                _preview.postValue(data!!)
+            }""","""            is Resource.Failure -> {
+                // A quiet refresh that failed keeps the lists already shown.
+                if (!cxQuietNow) {
+                    @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
+                    _page.postValue(data!!)
+                    @Suppress("UNNECESSARY_NOT_NULL_ASSERTION")
+                    _preview.postValue(data!!)
+                }
+            }""")
+patch(p,"""    private fun load(api: MainAPI): Job = ioSafe {""","""    @Volatile private var cxQuiet = false
+
+    /** Lists shown for more than 5 minutes: fetch them again without emptying the page. */
+    fun cxRefreshIfStale() {
+        if (isCurrentlyLoadingName != null || page.value !is Resource.Success) return
+        val current = repo?.name ?: return
+        val wanted = DataStoreHelper.currentHomePage
+        if (wanted != null && wanted != current && wanted != randomApi.name) return
+        if (com.lagradost.cloudstream3.ui.CxMainCache.homeAge(current) < com.lagradost.cloudstream3.ui.CxMainCache.FRESH_MS) return
+        val api = getApiFromNameNull(current) ?: return
+        cxQuiet = true
+        loadAndCancel(api)
+    }
+
+    private fun load(api: MainAPI): Job = ioSafe {""")
 
 # V5.0.27-prerelease_v6: the bar shows the Home source; Home follows a source chosen elsewhere
 # (All movies), and the background extension sync no longer restarts the whole Home every 5 minutes.
@@ -232,7 +304,7 @@ patch(p,"""            R.id.navigation_library,
 # floating source button and TV button row are replaced by it.
 patch(p,"""            homeApiFab.isVisible = isLayout(PHONE)""","""            homeApiFab.isVisible = false""")
 patch(p,"""            homeMasterRecycler.doOnLayout { updateTvRailFocus() }
-""","""            com.lagradost.cloudstream3.ui.home.CxHomeBar.attach(this@HomeFragment, homeRoot, homeMasterRecycler, homeLoading, homeApiHolder, homeChangeApi, homeViewModel.apiName)
+""","""            com.lagradost.cloudstream3.ui.home.CxHomeBar.attach(this@HomeFragment, homeRoot, homeMasterRecycler, homeLoading, homeApiHolder, homeChangeApi, homeViewModel.apiName, homeViewModel::cxRefreshIfStale)
             homeMasterRecycler.doOnLayout { updateTvRailFocus() }
 """)
 patch(p,"""                            scrollParent.isVisible = true

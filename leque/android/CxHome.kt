@@ -161,7 +161,8 @@ object CxHomeBar {
 
     /** Puts the fixed bar on the Movie home; the list scrolls underneath it. */
     @SuppressLint("ClickableViewAccessibility")
-    fun attach(fragment: Fragment, root: ViewGroup, list: RecyclerView, loading: ViewGroup?, apiHolder: View?, changeApi: View?, apiName: androidx.lifecycle.LiveData<String>) {
+    fun attach(fragment: Fragment, root: ViewGroup, list: RecyclerView, loading: ViewGroup?, apiHolder: View?, changeApi: View?,
+               apiName: androidx.lifecycle.LiveData<String>, refresh: (() -> Unit)? = null) {
         val ctx = root.context
         if (root.findViewWithTag<View>("cx_home_bar") != null) return
         // Upstream's own floating source button and buttons are replaced by the bar.
@@ -184,6 +185,19 @@ object CxHomeBar {
             }
         }
         loading?.let { CxHomeProgress.attach(it) }
+        // Cached lists older than 5 minutes are fetched again (on return to the page and every minute).
+        if (refresh != null) {
+            val tick = object : Runnable {
+                override fun run() {
+                    if (fragment.isResumed) runCatching { refresh() }
+                    bar.postDelayed(this, 60_000)
+                }
+            }
+            bar.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { v.removeCallbacks(tick); v.postDelayed(tick, 2_000) }
+                override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(tick) }
+            })
+        }
         ViewCompat.requestApplyInsets(bar)
     }
 }
@@ -305,7 +319,7 @@ object CxHero {
             val skeleton = list.isEmpty()
             adapter.skeleton = skeleton
             if (adapter.items != list || skeleton) {
-                adapter.items = list
+                adapter.items = list.toList()
                 adapter.notifyDataSetChanged()
             }
             updateDots()

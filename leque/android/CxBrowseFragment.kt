@@ -316,6 +316,8 @@ class CxBrowseFragment : Fragment() {
                 source = next
                 // The same source on the Movie home (All extensions only applies here).
                 if (next != null) DataStoreHelper.currentHomePage = next
+                // A newly chosen extension is fetched fresh, not from the cache.
+                com.lagradost.cloudstream3.ui.CxMainCache.invalidate(next)
                 reload()
             }
         }
