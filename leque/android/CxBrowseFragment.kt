@@ -176,14 +176,17 @@ class CxBrowseFragment : Fragment() {
         source = savedInstanceState?.getString("source", null) ?: DataStoreHelper.currentHomePage
             ?.takeIf { name -> providers().any { it.name == name } }
         val side = dp(if (tv) 18 else 12)
+        // The same fixed top bar as the Movie home; the content below it has the side margins.
+        val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(CxHomeBar.build(ctx, if (type == "series") 2 else 1, null) {
+            activity?.navigate(R.id.navigation_home)
+        }.first, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(side + bars.left, dp(8) + bars.top, side + bars.right, 0); insets
+            v.setPadding(side + bars.left, 0, side + bars.right, 0); insets
         }
-        root.addView(CxHomeTabs.build(ctx, if (type == "series") 2 else 1) {
-            activity?.navigate(R.id.navigation_home)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        outer.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Title, source and count.
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8)) }
@@ -259,7 +262,7 @@ class CxBrowseFragment : Fragment() {
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(48) })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         updatePills()
-        return root
+        return outer
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

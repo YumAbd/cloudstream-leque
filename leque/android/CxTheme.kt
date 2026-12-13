@@ -226,6 +226,7 @@ object CxTheme {
     fun apply(activity: FragmentActivity, rail: NavigationBarView?, bar: NavigationBarView?) {
         styleNav(rail); styleNav(bar)
         runCatching { fixRailInsets(activity.findViewById(R.id.nav_host_fragment), rail) }
+        if (!startupShown) { startupShown = true; runCatching { showStartup(activity) } }
         if (!enabled(activity)) return
         background(activity)?.let { activity.window.setBackgroundDrawable(it) }
         val translucent = Color.argb(170, 5, 12, 21)
@@ -240,6 +241,62 @@ object CxTheme {
         }
     }
     private val registered = mutableSetOf<Int>()
+
+    @Volatile private var startupShown = false
+
+    /**
+     * Start-up screen after the system splash: the CloudXtream logo, and a loading bar when the
+     * first screen takes a moment (extensions, playlists). Gone as soon as that screen is ready.
+     */
+    private fun showStartup(activity: FragmentActivity) {
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val ctx = activity
+        val picture = background(ctx) ?: ColorDrawable(BG)
+        val overlay = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = picture
+            isClickable = true; isFocusable = true; elevation = dpf(ctx, 30f)
+        }
+        overlay.addView(ImageView(ctx).apply { setImageResource(R.drawable.leque_launcher_foreground) }, LinearLayout.LayoutParams(dp(ctx, 150), dp(ctx, 150)))
+        overlay.addView(TextView(ctx).apply {
+            text = "CloudXtream"; textSize = 24f; setTextColor(FG); setTypeface(Typeface.DEFAULT, Typeface.BOLD); gravity = Gravity.CENTER
+        })
+        val bar = com.google.android.material.progressindicator.LinearProgressIndicator(ctx).apply {
+            isIndeterminate = true; setIndicatorColor(*GRADIENT); trackColor = Color.argb(30, 255, 255, 255)
+            trackCornerRadius = dp(ctx, 3); trackThickness = dp(ctx, 6); visibility = View.INVISIBLE
+        }
+        overlay.addView(bar, LinearLayout.LayoutParams(dp(ctx, 220), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 22) })
+        val note = TextView(ctx).apply {
+            text = if (CxScreen.malay(ctx)) "Memuatkan…" else "Loading…"; textSize = 13f; setTextColor(MUTED); gravity = Gravity.CENTER
+            setPadding(0, dp(ctx, 10), 0, 0); visibility = View.INVISIBLE
+        }
+        overlay.addView(note)
+        content.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay.requestFocus()
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        // Only when it takes a while: no flicker on fast devices.
+        handler.postDelayed({ bar.visibility = View.VISIBLE; note.visibility = View.VISIBLE }, 700)
+        var closed = false
+        fun close() {
+            if (closed) return
+            closed = true
+            overlay.animate().alpha(0f).setDuration(250).withEndAction { (overlay.parent as? ViewGroup)?.removeView(overlay) }.start()
+        }
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
+                if (f is androidx.navigation.fragment.NavHostFragment) return
+                fm.unregisterFragmentLifecycleCallbacks(this)
+                v.post { handler.postDelayed({ close() }, 200) }
+            }
+        }, true)
+        // Already shown (the first screen was ready before this ran).
+        handler.post {
+            val host = activity.supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+            if (host?.childFragmentManager?.fragments?.any { it.view != null } == true) handler.postDelayed({ close() }, 300)
+        }
+        // Never stay longer than this, whatever happens.
+        handler.postDelayed({ close() }, 12_000)
+    }
 
     /** Each menu icon keeps its own colour; the selected one sits on a soft pill. */
     fun styleNav(nav: NavigationBarView?) {

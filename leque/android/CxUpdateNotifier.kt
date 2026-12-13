@@ -137,10 +137,11 @@ class CxUpdateNotifier(val context: Context, params: WorkerParameters) :
 
         val remote = feed.optString("version")
         val remoteCode = versionCode(remote)
-        val localCode = versionCode(
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        )
-        if (!feed.optBoolean("ok") || remoteCode == null || localCode == null || remoteCode <= localCode) {
+        val localName = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val localCode = versionCode(localName)
+        // A test build (5.0.27-prerelease_v3) is older than the release of the same number (5.0.27).
+        val localIsTest = localName?.contains("-prerelease") == true || localName?.contains("-beta") == true
+        if (!feed.optBoolean("ok") || remoteCode == null || localCode == null || remoteCode < localCode || (remoteCode == localCode && !localIsTest)) {
             return Result.success()
         }
         if (prefs.getString(NOTIFIED_KEY, null) == remote) return Result.success()

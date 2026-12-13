@@ -32,7 +32,7 @@ def patch(path,before,after):
 src="app/src/main/java/com/lagradost/cloudstream3/"
 res="app/src/main/res/"
 # (The Live TV sources are copied by live_tv_v5024.py from this same folder, so its changes are in.)
-for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt")):
+for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt"),("CxHome.kt","ui/home/CxHome.kt")):
     files[src+dest]=(HERE/"android"/name).read_text(encoding="utf8")
 binaries={res+"drawable-nodpi/cx_bg_nature.webp":HERE/"android"/"res"/"cx_bg_nature.webp"}
 
@@ -49,6 +49,7 @@ OUTLINE={
  'cx_o_library':'M6,4h12a1,1 0 0,1 1,1v15l-7,-4l-7,4V5a1,1 0 0,1 1,-1z',
  'cx_o_download':'M12,4v11 M7,10l5,5l5,-5 M5,20h14',
  'cx_o_settings':'M4,7h9 M17,7h3 M15,5v4 M4,17h3 M11,17h9 M9,15v4 M4,12h4 M12,12h8 M10,10v4',
+ 'cx_o_profile':'M12,4a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z M4.5,20c0.8,-3.6 3.9,-6 7.5,-6s6.7,2.4 7.5,6',
  'cx_o_source':'M4,6h16 M4,12h16 M4,18h9 M16,17l2,2l4,-4',
  'cx_o_genre':'M4,4h7l9,9l-7,7l-9,-9z M8.5,7.5a1,1 0 1,0 0,2a1,1 0 1,0 0,-2z',
  'cx_o_calendar':'M5,6h14a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1V7a1,1 0 0,1 1,-1z M4,10h16 M8,4v4 M16,4v4',
@@ -61,18 +62,30 @@ for name,path in OUTLINE.items():
         '        android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="'+path+'"/>\n</vector>\n')
 
 # Menu icons carry their own colour (a tint on the menu could be reset, leaving them white).
-MENU_COLORS={'cx_o_live':'#FFFB7185','cx_o_movie':'#FF38BDF8','cx_o_search':'#FFA78BFA','cx_o_radio':'#FFFBBF24','cx_o_more':'#FF34D399'}
+MENU_COLORS={'cx_o_live':'#FFFB7185','cx_o_movie':'#FF38BDF8','cx_o_search':'#FFA78BFA','cx_o_radio':'#FFFBBF24','cx_o_more':'#FF34D399',
+             'cx_o_settings':'#FFF472B6','cx_o_profile':'#FF2DD4BF'}
 for name,color in MENU_COLORS.items():
     files[res+"drawable/"+name.replace('cx_o_','cx_m_')+".xml"]=files[res+"drawable/"+name+".xml"].replace('#FFFFFFFF',color).replace('android:strokeWidth="1.8"','android:strokeWidth="2"')
 
 def item(i,icon,title): return '        <item android:id="@+id/'+i+'" android:icon="@drawable/'+icon+'" android:title="'+title+'" />\n'
 HEAD='<?xml version="1.0" encoding="utf-8"?>\n<menu xmlns:android="http://schemas.android.com/apk/res/android">\n'
+# Main menu (portrait and landscape): Live TV, Movie, Radio, Settings, Profile. Search, Library and
+# Downloads are in the Movie top bar.
 MAIN=item("navigation_live","cx_m_live","Live TV")+item("navigation_home","cx_m_movie","Filem")+\
-    item("navigation_search","cx_m_search","@string/title_search")+item("navigation_radio","cx_m_radio","Radio")+item("navigation_cx_more","cx_m_more","Lagi")
+    item("navigation_radio","cx_m_radio","Radio")+item("navigation_settings","cx_m_settings","@string/title_settings")+\
+    item("navigation_cx_profile","cx_m_profile","Profil")
 if 'navigation_library' not in read(res+"menu/cx_rail_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected cx_rail_menu.xml")
 files[res+"menu/cx_rail_menu.xml"]=HEAD+MAIN+"</menu>\n"
 if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected bottom_nav_menu.xml")
 files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
+
+# A test build (5.0.27-prerelease_v2) is offered the release of the same number (5.0.27).
+p=src+"utils/InAppUpdater.kt"
+patch(p,"""        val localCode = code(packageName?.let { packageManager.getPackageInfo(it, 0) }?.versionName)""",
+        """        val cxLocalName = packageName?.let { packageManager.getPackageInfo(it, 0) }?.versionName
+        val localCode = code(cxLocalName)
+        val cxLocalIsTest = cxLocalName?.contains("-prerelease") == true || cxLocalName?.contains("-beta") == true""")
+patch(p,"""            localCode != null && localCode < remoteCode,""","""            localCode != null && (localCode < remoteCode || (localCode == remoteCode && cxLocalIsTest)),""")
 
 # "Semua Movie" / "Siri" screen.
 patch(res+"navigation/mobile_navigation.xml",'''    <fragment
@@ -93,9 +106,24 @@ patch(p,"""        val isNavVisible = listOf(
             R.id.navigation_home,""","""        val isNavVisible = listOf(
             R.id.navigation_home,
             R.id.navigation_cx_browse,""")
+# Library and Downloads open from the Movie top bar: Movie stays highlighted.
 for item_id in ("navigation_library","navigation_downloads","navigation_settings"):
+    fallback="navigation_settings" if item_id=="navigation_settings" else "navigation_home"
     patch(p,"                    navRailView.menu.findItem(R.id."+item_id+")?.isChecked = true\n",
-            "                    (navRailView.menu.findItem(R.id."+item_id+") ?: navRailView.menu.findItem(R.id.navigation_cx_more))?.isChecked = true\n")
+            "                    (navRailView.menu.findItem(R.id."+item_id+") ?: navRailView.menu.findItem(R.id."+fallback+"))?.isChecked = true\n")
+    patch(p,"                    (navView.menu.findItem(R.id."+item_id+") ?: navView.menu.findItem(R.id.navigation_cx_more))?.isChecked = true\n",
+            "                    (navView.menu.findItem(R.id."+item_id+") ?: navView.menu.findItem(R.id."+fallback+"))?.isChecked = true\n")
+# Profile is a menu item: it opens the profile picker (the rail's own profile button is hidden).
+patch(p,"""    private fun onNavDestinationSelected(item: MenuItem, navController: NavController): Boolean {
+""","""    private fun onNavDestinationSelected(item: MenuItem, navController: NavController): Boolean {
+        if (item.itemId == R.id.navigation_cx_profile) {
+            showAccountSelectLinear()
+            return false
+        }
+""")
+patch(p,"""                        navProfileRoot.isVisible = true
+                    } else {""","""                        navProfileRoot.isGone = true // CloudXtream: Profile is a menu item
+                    } else {""")
 patch(p,"""    /** Phone bar "More" (V5.0.24): Library, Downloads and Settings. */
     private fun showCxMore(navController: NavController) {
         val anchor = binding?.navView?.findViewById<View>(R.id.navigation_cx_more) ?: binding?.navView ?: return
@@ -129,15 +157,17 @@ patch(p,"""                    R.id.navigation_library,
                     fromView.findViewById<View?>(focusView)?.nextFocusRightId = targetView""","""                    R.id.navigation_library,
                     R.id.navigation_settings,
                     R.id.navigation_cx_more,
+                    R.id.navigation_cx_profile,
                 )) {
                     fromView.findViewById<View?>(focusView)?.nextFocusRightId = targetView""")
 patch(p,"""            rail.findViewById<View?>(R.id.navigation_settings)?.nextFocusDownId =""",
-        """            (rail.findViewById<View?>(R.id.navigation_cx_more) ?: rail.findViewById<View?>(R.id.navigation_settings))?.nextFocusDownId =""")
+        """            (rail.findViewById<View?>(R.id.navigation_cx_profile) ?: rail.findViewById<View?>(R.id.navigation_settings))?.nextFocusDownId =""")
 patch(p,"""                R.id.navigation_downloads,
                 R.id.navigation_settings
             )) {""","""                R.id.navigation_downloads,
                 R.id.navigation_settings,
-                R.id.navigation_cx_more
+                R.id.navigation_cx_more,
+                R.id.navigation_cx_profile
             )) {""")
 patch(p,"""        val rail = binding?.navRailView
         if (rail != null) {
@@ -155,15 +185,84 @@ patch(p,"""            R.id.navigation_library,
             R.id.navigation_live,
             R.id.navigation_radio,
             R.id.navigation_cx_more,
+            R.id.navigation_cx_profile,
         )) {
             rail.findViewById<View>(focusView)?.nextFocusRightId = target""")
 
-# Pill tabs at the top of the Movie home.
-p=src+"ui/home/HomeParentItemAdapterPreview.kt"
-patch(p,"""        ) else FragmentHomeHeadBinding.inflate(inflater, parent, false)
-""","""        ) else FragmentHomeHeadBinding.inflate(inflater, parent, false)
-        (binding.root as? ViewGroup)?.let { com.lagradost.cloudstream3.ui.home.CxHomeTabs.addTo(it, binding is FragmentHomeHeadTvBinding) }
+# Fixed top bar on the Movie home (logo, search, library, downloads, tabs, source); upstream's
+# floating source button and TV button row are replaced by it.
+patch(p,"""            homeApiFab.isVisible = isLayout(PHONE)""","""            homeApiFab.isVisible = false""")
+patch(p,"""            homeMasterRecycler.doOnLayout { updateTvRailFocus() }
+""","""            com.lagradost.cloudstream3.ui.home.CxHomeBar.attach(this@HomeFragment, homeRoot, homeMasterRecycler, homeLoading, homeApiHolder, homeChangeApi, homeViewModel.apiName)
+            homeMasterRecycler.doOnLayout { updateTvRailFocus() }
 """)
+patch(p,"""                            scrollParent.isVisible = true
+                            scrollParent.translationY = rect[1].toFloat() - 60.toPx
+""","""                            scrollParent.isVisible = false
+""")
+
+# Featured titles: a smaller website-style slider instead of the big banner.
+p=src+"ui/home/HomeParentItemAdapterPreview.kt"
+patch(p,"""                    //previewHeader.isVisible = false
+                }
+            }
+        }
+""","""                    //previewHeader.isVisible = false
+                }
+            }
+            com.lagradost.cloudstream3.ui.home.CxHero.bind(itemView, binding is FragmentHomeHeadTvBinding, preview, viewModel)
+        }
+""")
+
+# Home loading: the extension's name and how far it is (each section counts).
+p=src+"ui/APIRepository.kt"
+patch(p,"""                } ?: run {
+                    if (api.sequentialMainPage) {""","""                } ?: run {
+                    com.lagradost.cloudstream3.ui.home.CxHomeProgress.start(api.name, api.mainPage.size)
+                    if (api.sequentialMainPage) {""")
+patch(p,"""                            first = false
+
+                            api.getMainPage(
+                                page,
+                                MainPageRequest(data.name, data.data, data.horizontalImages)
+                            )""","""                            first = false
+
+                            try {
+                                api.getMainPage(
+                                    page,
+                                    MainPageRequest(data.name, data.data, data.horizontalImages)
+                                )
+                            } finally {
+                                com.lagradost.cloudstream3.ui.home.CxHomeProgress.step(api.name)
+                            }""")
+patch(p,"""                                async {
+                                    api.getMainPage(
+                                        page,
+                                        MainPageRequest(data.name, data.data, data.horizontalImages)
+                                    )
+                                }""","""                                async {
+                                    try {
+                                        api.getMainPage(
+                                            page,
+                                            MainPageRequest(data.name, data.data, data.horizontalImages)
+                                        )
+                                    } finally {
+                                        com.lagradost.cloudstream3.ui.home.CxHomeProgress.step(api.name)
+                                    }
+                                }""")
+
+# Start-up: the CloudXtream logo instead of the cloud (Android 11 and older, TV boxes), on the
+# app's dark background; MainActivity then shows a loading bar if start-up takes a while.
+if 'ic_launcher_foreground' not in read(res+"drawable/splash_background.xml"): sys.exit("FAIL: V5.0.29 unexpected splash_background.xml")
+files[res+"drawable/splash_background.xml"]='''<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="#FF050C15"/>
+    </item>
+    <item android:width="180dp" android:height="180dp" android:gravity="center" android:drawable="@drawable/leque_launcher_foreground">
+    </item>
+</layer-list>
+'''
 # The phone header lets the background picture through.
 patch(res+"layout/fragment_home_head.xml",'''    android:background="?attr/primaryBlackBackground"
     android:orientation="vertical">''','''    android:background="@android:color/transparent"

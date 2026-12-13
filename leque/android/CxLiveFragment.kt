@@ -655,7 +655,7 @@ class CxLiveFragment : Fragment() {
     }
 
     // ---------------- grid ----------------
-    private class Holder(val tile: FrameLayout, val initials: TextView, val logo: ImageView, val name: TextView, val sub: TextView, val star: ImageView)
+    private class Holder(val tile: FrameLayout, val initials: TextView, val logo: ImageView, val name: TextView, val sub: TextView, val star: ImageView, val epg: TextView)
 
     private inner class GridAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = if (showingCategories) catTiles().size else shown.size
@@ -671,15 +671,20 @@ class CxLiveFragment : Fragment() {
             tile.addView(star, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(6), 0) })
             val name = TextView(ctx).apply { setTextColor(fg); textSize = 13.5f; setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(8), 0, 0) }
             val sub = TextView(ctx).apply { setTextColor(muted); textSize = 12f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL }
+            // Programme on now (EPG), under the number and category.
+            val epg = TextView(ctx).apply {
+                setTextColor(Color.rgb(125, 211, 252)); textSize = 11.5f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(3), 0, 0); visibility = View.GONE
+            }
             val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
                 setPadding(dp(8), dp(8), dp(8), dp(10))
                 addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (dp(if (viewType == 1) 92 else if (tv) 88 else 76) * CxLive.gridScale(ctx, viewType == 1)).toInt()))
-                addView(name); addView(sub)
+                addView(name); addView(sub); addView(epg)
                 background = states(16); isFocusable = true; isClickable = true; isLongClickable = true
             }
-            card.tag = Holder(tile, initials, logo, name, sub, star)
+            card.tag = Holder(tile, initials, logo, name, sub, star, epg)
             return object : RecyclerView.ViewHolder(card) {}
         }
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -695,6 +700,7 @@ class CxLiveFragment : Fragment() {
                     else -> (groups.firstOrNull { it.first == name }?.second ?: 0).toString() + noun
                 }
                 h.star.visibility = View.GONE
+                h.epg.visibility = View.GONE
                 // A category has no logo of its own: an icon for its kind (sports, movies, news...).
                 h.initials.visibility = View.INVISIBLE
                 h.logo.setImageResource(when (kind) { "all" -> R.drawable.cx_cat_all; "movie" -> R.drawable.cx_movie; "series" -> R.drawable.cx_cat_player; else -> categoryIcon(name) })
@@ -721,12 +727,18 @@ class CxLiveFragment : Fragment() {
             }
             val c = shown[position]
             h.name.text = c.name
-            val onNow = CxEpg.nowNext(guide, c).first
+            val (onNow, next) = CxEpg.nowNext(guide, c)
             h.sub.text = when {
                 c.isYoutube -> "YouTube"
-                onNow != null -> "▶ " + onNow.title
                 else -> group?.takeIf { it != ALL } ?: groupsOf(c).firstOrNull()?.second ?: c.group
             }.let { sub -> if (!radio && c.number != null && current != FAV && current != RECENT) "${c.number} · $sub" else sub }
+            val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            h.epg.text = when {
+                onNow != null -> "▶ " + onNow.title + "  " + clock.format(java.util.Date(onNow.start)) + "–" + clock.format(java.util.Date(onNow.stop))
+                next != null -> clock.format(java.util.Date(next.start)) + "  " + next.title
+                else -> ""
+            }
+            h.epg.visibility = if (h.epg.text.isNullOrEmpty() || radio) View.GONE else View.VISIBLE
             h.star.visibility = if (c.key in favourites) View.VISIBLE else View.GONE
             h.initials.text = initials(c.name)
             h.logo.imageTintList = null

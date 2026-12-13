@@ -87,7 +87,7 @@ object CxScreen {
             com.lagradost.cloudstream3.R.id.navigation_live, com.lagradost.cloudstream3.R.id.navigation_home,
             com.lagradost.cloudstream3.R.id.navigation_search, com.lagradost.cloudstream3.R.id.navigation_radio,
             com.lagradost.cloudstream3.R.id.navigation_library, com.lagradost.cloudstream3.R.id.navigation_downloads,
-            com.lagradost.cloudstream3.R.id.navigation_settings, com.lagradost.cloudstream3.R.id.navigation_cx_more,
+            com.lagradost.cloudstream3.R.id.navigation_settings, com.lagradost.cloudstream3.R.id.navigation_cx_more, com.lagradost.cloudstream3.R.id.navigation_cx_profile,
         )
         var fittedHeight = -1
         rail.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->

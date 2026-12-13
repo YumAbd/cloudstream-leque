@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.lagradost.cloudstream3.activation.CxWorkerActivation
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -221,22 +222,39 @@ object CxLive {
     val RADIO_MALAYSIA = LiveSource("radio-browser-my", "Radio Malaysia", "radio_browser", media = "radio")
 
     // ---------------- guide (EPG) ----------------
-    /** The XMLTV guide of a playlist: #EXTM3U url-tvg / x-tvg-url (the first one), or Xtream's xmltv.php. */
+    /**
+     * The XMLTV guides of a playlist (like OTT Navigator): every link of #EXTM3U url-tvg / x-tvg-url /
+     * tvg-url, one per line (V5.0.29: all of them, not only the first).
+     */
     fun guideOf(text: String): String? {
         val head = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
         if (!head.startsWith("#EXTM3U", true)) return null
         val attrs = attr.findAll(head).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-        return (attrs["url-tvg"] ?: attrs["x-tvg-url"])?.split(',')?.map { it.trim() }?.firstOrNull { it.startsWith("http") }
+        return listOfNotNull(attrs["url-tvg"], attrs["x-tvg-url"], attrs["tvg-url"])
+            .flatMap { it.split(',', ' ') }.map { it.trim() }.filter { it.startsWith("http") }.distinct()
+            .joinToString("\n").ifEmpty { null }
     }
+
+    /**
+     * A public, daily updated guide of the Malaysian channels (Astro, RTM, Media Prima, unifi TV...),
+     * used as well so channels get a schedule when their playlist has none (or does not cover them).
+     */
+    const val PUBLIC_GUIDE_MY = "https://raw.githubusercontent.com/AqFad2811/epg/main/epg.xml"
     private fun xtreamGuide(server: String, username: String, password: String) =
         server.trim().trimEnd('/') + "/xmltv.php?username=" + Uri.encode(username) + "&password=" + Uri.encode(password)
 
-    fun guideUrl(context: Context, source: LiveSource): String? = when (source.kind) {
-        "xtream" -> xtreamGuide(source.server.orEmpty(), source.username.orEmpty(), source.password.orEmpty())
-        "m3u_text" -> guideOf(source.text.orEmpty())
-        "radio_browser" -> null
-        else -> source.url?.let { xtreamFromLink(it) }?.let { xtreamGuide(it.server, it.username, it.password) }
-            ?: prefs(context).getString("guide_" + source.id, null)
+    /** The guides of a source, one link per line: its own first, then the public Malaysian guide. */
+    fun guideUrl(context: Context, source: LiveSource): String? {
+        val own = when (source.kind) {
+            "xtream" -> xtreamGuide(source.server.orEmpty(), source.username.orEmpty(), source.password.orEmpty())
+            "m3u_text" -> guideOf(source.text.orEmpty())
+            "radio_browser" -> return null
+            else -> listOfNotNull(
+                source.url?.let { xtreamFromLink(it) }?.let { xtreamGuide(it.server, it.username, it.password) },
+                prefs(context).getString("guide_" + source.id, null),
+            ).joinToString("\n").ifEmpty { null }
+        }
+        return (listOfNotNull(own) + PUBLIC_GUIDE_MY).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
     }
 
     // ---------------- categories ----------------
@@ -688,12 +706,40 @@ object CxEpg {
     private val memory = HashMap<String, Pair<Long, Map<String, List<Prog>>>>()
 
     fun key(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+    private val prefix = Regex("^\\s*[a-z]{2,3}\\s*[:|\\-]\\s*", RegexOption.IGNORE_CASE)
+    private val brackets = Regex("[\\(\\[\\{][^\\)\\]\\}]*[\\)\\]\\}]")
+    private val noise = Regex("\\b(fhd|uhd|hd|sd|4k|8k|hevc|h265|backup|bk)\\b", RegexOption.IGNORE_CASE)
+    /** A loose name key: "MY: TV3 HD (Backup)" and "TV3" match. */
+    fun looseKey(s: String): String {
+        val k = key(s.replace(brackets, " ").replace(prefix, "").replace(noise, " "))
+        return k.ifEmpty { key(s) }
+    }
+    private fun lookup(guide: Map<String, List<Prog>>, c: LiveChannel): List<Prog>? {
+        c.tvgId?.takeIf { it.isNotBlank() }?.let { id ->
+            guide[key(id)]?.let { return it }
+            // "TV1.my" in the playlist, "TV1" in the guide.
+            guide[key(id.substringBeforeLast('.'))]?.let { return it }
+            guide["n:" + looseKey(id.substringBeforeLast('.'))]?.let { return it }
+        }
+        return guide["n:" + key(c.name)] ?: guide["n:" + looseKey(c.name)]
+    }
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
 
-    suspend fun load(context: Context, url: String): Map<String, List<Prog>> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    /** Every guide of [urls] (one link per line), the first ones winning for the same channel. */
+    suspend fun load(context: Context, urls: String): Map<String, List<Prog>> {
+        val list = urls.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (list.size <= 1) return loadOne(context, list.firstOrNull() ?: return emptyMap())
+        val maps = kotlinx.coroutines.coroutineScope { list.map { u -> async { loadOne(context, u) } }.map { it.await() } }
+        val out = HashMap<String, List<Prog>>()
+        for (m in maps) for ((k, v) in m) out.putIfAbsent(k, v)
+        return out
+    }
+
+    private suspend fun loadOne(context: Context, url: String): Map<String, List<Prog>> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val now = System.currentTimeMillis()
         synchronized(memory) { memory[url]?.takeIf { now - it.first < KEEP_MS }?.let { return@withContext it.second } }
-        val file = File(File(context.filesDir, "cx_live").apply { mkdirs() }, "epg_" + sha(url) + ".json")
+        val file = File(File(context.filesDir, "cx_live").apply { mkdirs() }, "epg2_" + sha(url) + ".json")
         var map: Map<String, List<Prog>>? = null
         if (file.isFile && now - file.lastModified() < KEEP_MS) map = runCatching { fromJson(file.readText()) }.getOrNull()
         if (map == null) {
@@ -709,13 +755,12 @@ object CxEpg {
     }
 
     /** Every programme of a channel in the guide (now and the next hours). */
-    fun programmes(guide: Map<String, List<Prog>>, c: LiveChannel): List<Prog> =
-        c.tvgId?.let { guide[key(it)] } ?: guide["n:" + key(c.name)] ?: emptyList()
+    fun programmes(guide: Map<String, List<Prog>>, c: LiveChannel): List<Prog> = lookup(guide, c) ?: emptyList()
 
     /** The programme on now and the next one. */
     fun nowNext(guide: Map<String, List<Prog>>, c: LiveChannel): Pair<Prog?, Prog?> {
         if (guide.isEmpty()) return null to null
-        val list = c.tvgId?.let { guide[key(it)] } ?: guide["n:" + key(c.name)] ?: return null to null
+        val list = lookup(guide, c) ?: return null to null
         val now = System.currentTimeMillis()
         val i = list.indexOfFirst { it.start <= now && now < it.stop }
         return if (i >= 0) list[i] to list.getOrNull(i + 1) else null to list.firstOrNull { it.start > now }
@@ -777,7 +822,8 @@ object CxEpg {
             for ((id, list) in progs) {
                 val sorted = list.sortedBy { it.start }
                 out[key(id)] = sorted
-                names[id]?.forEach { n -> out.putIfAbsent("n:" + key(n), sorted) }
+                names[id]?.forEach { n -> out.putIfAbsent("n:" + key(n), sorted); out.putIfAbsent("n:" + looseKey(n), sorted) }
+                out.putIfAbsent("n:" + looseKey(id), sorted)
             }
             return out
         }
