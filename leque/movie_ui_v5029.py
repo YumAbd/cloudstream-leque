@@ -78,6 +78,8 @@ if 'navigation_library' not in read(res+"menu/cx_rail_menu.xml"): sys.exit("FAIL
 files[res+"menu/cx_rail_menu.xml"]=HEAD+MAIN+"</menu>\n"
 if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected bottom_nav_menu.xml")
 files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
+# The More item left the menu, but code still refers to its id.
+files[res+"values/cx_ids.xml"]='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <item name="navigation_cx_more" type="id" />\n</resources>\n'
 
 # A test build (5.0.27-prerelease_v2) is offered the release of the same number (5.0.27).
 p=src+"utils/InAppUpdater.kt"
