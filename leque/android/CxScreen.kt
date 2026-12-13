@@ -83,7 +83,7 @@ object CxScreen {
     fun fitRail(rail: NavigationRailView) {
         val density = rail.resources.displayMetrics.density
         fun dp(v: Int) = (v * density).roundToInt()
-        val ids = intArrayOf(
+        val ids = listOf(
             com.lagradost.cloudstream3.R.id.navigation_live, com.lagradost.cloudstream3.R.id.navigation_home,
             com.lagradost.cloudstream3.R.id.navigation_search, com.lagradost.cloudstream3.R.id.navigation_radio,
             com.lagradost.cloudstream3.R.id.navigation_library, com.lagradost.cloudstream3.R.id.navigation_downloads,
