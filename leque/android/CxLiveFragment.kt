@@ -209,7 +209,7 @@ class CxLiveFragment : Fragment() {
         setTextColor(if (selected) onAccent else fg)
         setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
         background = states(20); isSelected = selected
-        setPadding(dp(16), dp(9), dp(16), dp(9)); isFocusable = true; isClickable = true
+        setPadding(dp(18), dp(12), dp(18), dp(12)); isFocusable = true; isClickable = true
         setOnClickListener { onClick() }
     }
 
@@ -698,7 +698,11 @@ class CxLiveFragment : Fragment() {
                 // A category has no logo of its own: an icon for its kind (sports, movies, news...).
                 h.initials.visibility = View.INVISIBLE
                 h.logo.setImageResource(when (kind) { "all" -> R.drawable.cx_cat_all; "movie" -> R.drawable.cx_movie; "series" -> R.drawable.cx_cat_player; else -> categoryIcon(name) })
-                h.logo.imageTintList = ColorStateList.valueOf(accent)
+                // Every category in its own colour (V5.0.29), "Semua" with the gradient.
+                val tint = if (kind == "all") com.lagradost.cloudstream3.ui.CxTheme.GRADIENT[0] else com.lagradost.cloudstream3.ui.CxTheme.colorFor(name)
+                h.logo.imageTintList = ColorStateList.valueOf(tint)
+                h.tile.background = if (kind == "all") com.lagradost.cloudstream3.ui.CxTheme.gradient(h.tile.context, 12).apply { alpha = 110 }
+                    else com.lagradost.cloudstream3.ui.CxTheme.tintedTile(h.tile.context, tint, 12, surfaceHigh)
                 h.logo.setPadding(dp(22), dp(22), dp(22), dp(22))
                 holder.itemView.setOnClickListener {
                     when (kind) { "all" -> openCategory(null); "movie", "series" -> openVod(kind); else -> openCategory(name) }
@@ -726,6 +730,7 @@ class CxLiveFragment : Fragment() {
             h.star.visibility = if (c.key in favourites) View.VISIBLE else View.GONE
             h.initials.text = initials(c.name)
             h.logo.imageTintList = null
+            h.tile.background = shape(surfaceHigh, 12)
             h.logo.setPadding(dp(10), dp(10), dp(10), dp(10))
             // Radio: the station's own icon only (the TV logo database matched wrong stations by name).
             val logoUrl = c.logo ?: if (radio) null else CxLogos.find(c)

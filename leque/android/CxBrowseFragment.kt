@@ -18,7 +18,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -140,6 +139,8 @@ class CxBrowseFragment : Fragment() {
     private var page = 0
     private var hasMore = true
     private var loading: Job? = null
+    /** True from the first request of a page until its last answer. */
+    private var isLoading = false
     /** null = all extensions. */
     private var source: String? = null
 
@@ -147,7 +148,11 @@ class CxBrowseFragment : Fragment() {
     private lateinit var layout: GridLayoutManager
     private lateinit var count: TextView
     private lateinit var status: TextView
-    private lateinit var progress: ProgressBar
+    private lateinit var progress: com.google.android.material.progressindicator.LinearProgressIndicator
+    private lateinit var genreRow: LinearLayout
+    private var genreRowKeys: List<String> = emptyList()
+    private var loadDone = 0
+    private var loadTotal = 0
     private lateinit var sourcePill: TextView
     private lateinit var genrePill: TextView
     private lateinit var yearPill: TextView
@@ -199,7 +204,7 @@ class CxBrowseFragment : Fragment() {
         val search = EditText(ctx).apply {
             hint = t("Cari tajuk…", "Search titles…"); setHintTextColor(CxTheme.MUTED); setTextColor(CxTheme.FG); textSize = 14f
             setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
-            background = CxTheme.pillStates(ctx); setPadding(dp(16), dp(8), dp(16), dp(8)); minWidth = dp(170)
+            background = CxTheme.pillStates(ctx); setPadding(dp(18), dp(11), dp(18), dp(11)); minWidth = dp(170)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -221,7 +226,17 @@ class CxBrowseFragment : Fragment() {
             sizePills += p; filters.addView(p, lp())
         }
         root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(filters) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        // Genres of the source as coloured pills (filled in as they load).
+        genreRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(genreRow) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        // Loading: a moving gradient bar right under the filters, easy to see.
+        progress = com.google.android.material.progressindicator.LinearProgressIndicator(ctx).apply {
+            isIndeterminate = true; setIndicatorColor(*CxTheme.GRADIENT); trackColor = CxTheme.withAlpha(Color.WHITE, 28)
+            trackCornerRadius = dp(3); trackThickness = dp(5); visibility = View.GONE
+        }
+        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
 
         layout = GridLayoutManager(ctx, 4)
         grid = RecyclerView(ctx).apply {
@@ -234,12 +249,14 @@ class CxBrowseFragment : Fragment() {
                 }
             })
         }
-        progress = ProgressBar(ctx).apply { isIndeterminate = true; visibility = View.GONE }
-        status = TextView(ctx).apply { textSize = 15f; setTextColor(CxTheme.MUTED); gravity = Gravity.CENTER; setPadding(dp(24), dp(40), dp(24), dp(24)); visibility = View.GONE }
+        status = TextView(ctx).apply {
+            textSize = 15f; setTextColor(CxTheme.FG); gravity = Gravity.CENTER; visibility = View.GONE
+            background = CxTheme.solid(ctx, Color.argb(200, 12, 24, 38), 22, CxTheme.STROKE)
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+        }
         root.addView(FrameLayout(ctx).apply {
             addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(progress, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = dp(12) })
+            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(48) })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         updatePills()
         return root
@@ -270,6 +287,27 @@ class CxBrowseFragment : Fragment() {
         sortPill.text = sortNames()[sort]
         CxTheme.setPillSelected(genrePill, genre != null)
         CxTheme.setPillSelected(yearPill, year != null)
+    }
+
+    private fun updateGenreRow() {
+        val sections = all.filter { matchesType(it.item.type) }.map { it.section }.distinct()
+        val keys = listOf("") + sections
+        if (keys == genreRowKeys && genreRow.childCount == keys.size) {
+            for (i in 0 until genreRow.childCount) CxTheme.setPillSelected(genreRow.getChildAt(i) as TextView, (keys[i].ifEmpty { null }) == genre)
+            return
+        }
+        genreRowKeys = keys
+        genreRow.removeAllViews()
+        if (sections.size < 2) return
+        keys.forEach { key ->
+            val label = key.ifEmpty { t("Semua", "All") }
+            val color = if (key.isEmpty()) CxTheme.ACCENT else CxTheme.colorFor(key)
+            val p = CxTheme.colorPill(requireContext(), label, color, (key.ifEmpty { null }) == genre) {
+                genre = key.ifEmpty { null }; refresh()
+            }
+            p.textSize = 13f
+            genreRow.addView(p, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        }
     }
 
     private fun sortNames() = listOf(t("Terkini", "Latest"), t("A – Z", "A – Z"), t("Tahun terbaru", "Newest year"))
@@ -314,13 +352,13 @@ class CxBrowseFragment : Fragment() {
     private fun chooseSort() = choose(t("Susun", "Sort"), sortNames(), sort) { sort = it; refresh() }
 
     private fun reload() {
-        loading?.cancel(); loading = null
+        loading?.cancel(); loading = null; isLoading = false
         all.clear(); seen.clear(); page = 0; hasMore = true; genre = null; year = null
         updatePills(); refresh(); loadMore()
     }
 
     private fun loadMore() {
-        if (loading?.isActive == true || !hasMore || !isAdded) return
+        if (isLoading || !hasMore || !isAdded) return
         val apis = providers().let { list -> source?.let { s -> list.filter { it.name == s } } ?: list }
         if (apis.isEmpty()) {
             hasMore = false
@@ -329,33 +367,42 @@ class CxBrowseFragment : Fragment() {
             return
         }
         val next = page + 1
-        progress.visibility = View.VISIBLE
+        // One request per section, so titles appear as soon as the first section arrives
+        // (a heavy source no longer keeps the screen empty until everything is loaded).
+        val jobs = apis.flatMap { api -> if (api.mainPage.isEmpty()) listOf(api to null) else api.mainPage.indices.map { api to it } }
+        loadDone = 0; loadTotal = jobs.size
+        isLoading = true
+        refresh()
         loading = viewLifecycleOwner.lifecycleScope.launch {
-            val gate = Semaphore(4)
+            val gate = Semaphore(6)
+            val perApi = apis.associate { it.name to Semaphore(if (it.sequentialMainPage) 1 else 3) }
             var anyNext = false
-            apis.map { api ->
+            jobs.map { (api, index) ->
                 async(Dispatchers.IO) {
-                    gate.withPermit {
-                        val result = runCatching { APIRepository(api).getMainPage(next) }.getOrNull()
-                        val pages = (result as? Resource.Success)?.value.orEmpty().filterNotNull()
-                        withContext(Dispatchers.Main) {
-                            if (!isAdded) return@withContext
-                            var added = false
-                            for (p in pages) {
-                                if (p.hasNext) anyNext = true
-                                for (list in p.items) for (item in list.list) {
-                                    val key = item.apiName + "|" + item.url
-                                    if (seen.add(key)) { all += Entry(item, list.name, all.size); added = true }
+                    perApi.getValue(api.name).withPermit {
+                        gate.withPermit {
+                            if (api.sequentialMainPage && index != null && index > 0) kotlinx.coroutines.delay(api.sequentialMainPageDelay)
+                            val result = runCatching { APIRepository(api).getMainPage(next, index) }.getOrNull()
+                            val pages = (result as? Resource.Success)?.value.orEmpty().filterNotNull()
+                            withContext(Dispatchers.Main) {
+                                if (!isAdded) return@withContext
+                                loadDone++
+                                for (p in pages) {
+                                    if (p.hasNext) anyNext = true
+                                    for (list in p.items) for (item in list.list) {
+                                        val key = item.apiName + "|" + item.url
+                                        if (seen.add(key)) all += Entry(item, list.name, all.size)
+                                    }
                                 }
+                                refresh()
                             }
-                            if (added) refresh()
                         }
                     }
                 }
             }.awaitAll()
             page = next
             hasMore = anyNext && next < 20
-            progress.visibility = View.GONE
+            isLoading = false
             refresh()
             // Filters can leave too few titles to scroll: fetch more.
             if (hasMore && shown.size < layout.spanCount * 3) loadMore()
@@ -374,19 +421,36 @@ class CxBrowseFragment : Fragment() {
             else -> list
         }
         shown = list
+        val busy = isLoading
         count.text = if (malay) "${list.size} tajuk" else "${list.size} titles"
         grid.adapter?.notifyDataSetChanged()
-        val busy = loading?.isActive == true
-        status.visibility = if (list.isEmpty() && !busy) View.VISIBLE else View.GONE
-        if (list.isEmpty() && !busy) status.text = if (all.isEmpty()) t("Tiada tajuk dari sumber ini.", "No titles from this source.")
-            else t("Tiada tajuk sepadan dengan penapis.", "No titles match the filters.")
+        progress.visibility = if (busy) View.VISIBLE else View.GONE
+        val name = source ?: t("semua extension", "all extensions")
+        when {
+            // Still loading: say so (with progress), never "no titles".
+            busy && list.isEmpty() -> {
+                status.visibility = View.VISIBLE
+                status.text = t("Memuatkan tajuk dari ", "Loading titles from ") + name + "…" +
+                    (if (loadTotal > 1) "\n" + t("Kategori ", "Sections ") + "$loadDone / $loadTotal" else "")
+            }
+            list.isEmpty() -> {
+                status.visibility = View.VISIBLE
+                status.text = if (all.isEmpty()) t("Tiada tajuk dari sumber ini.", "No titles from this source.")
+                    else t("Tiada tajuk sepadan dengan penapis.", "No titles match the filters.")
+            }
+            else -> status.visibility = View.GONE
+        }
+        updateGenreRow()
         updatePills()
     }
 
     private inner class Holder(root: View, val poster: ImageView, val title: TextView, val badge: TextView, val sub: TextView) : RecyclerView.ViewHolder(root)
 
+    private val skeleton get() = shown.isEmpty() && isLoading
+
     private inner class Adapter : RecyclerView.Adapter<Holder>() {
-        override fun getItemCount() = shown.size
+        // While the first titles load: grey poster shapes that gently pulse.
+        override fun getItemCount() = if (skeleton) layout.spanCount * 3 else shown.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val ctx = parent.context
@@ -434,7 +498,22 @@ class CxBrowseFragment : Fragment() {
         }
 
         override fun onBindViewHolder(h: Holder, position: Int) {
-            val e = shown.getOrNull(position) ?: return
+            val pulse = h.itemView.getTag(R.id.home_preview_viewpager) as? android.animation.ObjectAnimator
+            val e = shown.getOrNull(position)
+            if (e == null) {
+                h.title.text = ""; h.sub.text = ""; h.badge.visibility = View.GONE
+                h.poster.loadImage(null as String?); h.poster.setImageDrawable(null)
+                h.itemView.setOnClickListener(null); h.itemView.isFocusable = false
+                if (pulse == null) {
+                    val anim = android.animation.ObjectAnimator.ofFloat(h.itemView, View.ALPHA, 0.35f, 0.9f).apply {
+                        duration = 750; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
+                        startDelay = (position % layout.spanCount) * 90L
+                    }
+                    h.itemView.setTag(R.id.home_preview_viewpager, anim); anim.start()
+                } else if (!pulse.isStarted) pulse.start()
+                return
+            }
+            pulse?.cancel(); h.itemView.alpha = 1f; h.itemView.isFocusable = true
             val item = e.item
             h.title.text = item.name
             h.title.textSize = if (posterSize == 0) 12f else 13f

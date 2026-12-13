@@ -58,6 +58,20 @@ object CxTheme {
     /** Sky blue → indigo → violet. */
     val GRADIENT = intArrayOf(Color.rgb(56, 189, 248), Color.rgb(129, 140, 248), Color.rgb(192, 132, 252))
     val WARM = intArrayOf(Color.rgb(251, 146, 60), Color.rgb(244, 63, 94))
+    /** Colours for categories / genres, so every tile looks a bit different. */
+    val PALETTE = intArrayOf(
+        Color.rgb(56, 189, 248), Color.rgb(251, 113, 133), Color.rgb(167, 139, 250), Color.rgb(251, 191, 36),
+        Color.rgb(52, 211, 153), Color.rgb(244, 114, 182), Color.rgb(96, 165, 250), Color.rgb(251, 146, 60),
+        Color.rgb(45, 212, 191), Color.rgb(192, 132, 252),
+    )
+    fun colorFor(name: String): Int = PALETTE[Math.floorMod(name.lowercase().trim().hashCode(), PALETTE.size)]
+    fun withAlpha(color: Int, alpha: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    /** A tile tinted with [color]: soft colour at the top fading to the normal surface. */
+    fun tintedTile(context: Context, color: Int, radiusDp: Int, base: Int = SURFACE) =
+        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(withAlpha(color, 70), base)).apply {
+            cornerRadius = dpf(context, radiusDp.toFloat()); setStroke(dp(context, 1), withAlpha(color, 90))
+        }
 
     /** Menu id → outline colour. */
     val ICON_COLORS: Map<Int, Int> = mapOf(
@@ -107,7 +121,7 @@ object CxTheme {
             setTextColor(if (selected) ON_ACCENT else FG)
             setTypeface(Typeface.DEFAULT, if (selected) Typeface.BOLD else Typeface.NORMAL)
             background = pillStates(context)
-            setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 8))
+            setPadding(dp(context, 18), dp(context, 11), dp(context, 18), dp(context, 11))
             if (icon != null) {
                 ContextCompat.getDrawable(context, icon)?.mutate()?.let { d ->
                     val s = dp(context, 18); d.setBounds(0, 0, s, s)
@@ -117,6 +131,20 @@ object CxTheme {
             }
             isFocusable = true; isClickable = true
             setOnClickListener { onClick(it) }
+        }
+
+    /** A pill in its own colour (genres / categories); gradient when selected. */
+    fun colorPill(context: Context, label: String, color: Int, selected: Boolean, onClick: (View) -> Unit): TextView =
+        pill(context, label, selected, onClick = onClick).apply {
+            background = StateListDrawable().apply {
+                val r = 22
+                addState(intArrayOf(android.R.attr.state_selected, android.R.attr.state_focused), gradient(context, r).apply { setStroke(dp(context, 2), Color.WHITE) })
+                addState(intArrayOf(android.R.attr.state_focused), solid(context, withAlpha(color, 110), r, Color.WHITE, 2))
+                addState(intArrayOf(android.R.attr.state_selected), gradient(context, r))
+                addState(intArrayOf(android.R.attr.state_pressed), solid(context, withAlpha(color, 110), r, color))
+                addState(intArrayOf(), solid(context, withAlpha(color, 48), r, withAlpha(color, 150)))
+            }
+            if (!selected) setTextColor(Color.WHITE)
         }
 
     fun setPillSelected(view: TextView, selected: Boolean) {
@@ -197,6 +225,7 @@ object CxTheme {
     /** Main screen: background picture, see-through screens and the coloured menu. */
     fun apply(activity: FragmentActivity, rail: NavigationBarView?, bar: NavigationBarView?) {
         styleNav(rail); styleNav(bar)
+        runCatching { fixRailInsets(activity.findViewById(R.id.nav_host_fragment), rail) }
         if (!enabled(activity)) return
         background(activity)?.let { activity.window.setBackgroundDrawable(it) }
         val translucent = Color.argb(170, 5, 12, 21)
@@ -217,6 +246,8 @@ object CxTheme {
         nav ?: return
         runCatching {
             nav.itemIconTintList = null
+            // Set again once the screen is built, in case something restored the white tint.
+            nav.post { runCatching { nav.itemIconTintList = null } }
             nav.itemActiveIndicatorColor = ColorStateList.valueOf(Color.argb(56, 255, 255, 255))
             val menu = nav.menu
             for (i in 0 until menu.size()) {
@@ -225,6 +256,35 @@ object CxTheme {
                 item.icon = item.icon?.mutate()?.apply { setTint(color) }
             }
         }
+    }
+
+    /**
+     * The side menu already sits over the notch / cutout, so the screens beside it must not leave
+     * that space again (it showed as an empty strip between the menu and the content).
+     */
+    fun fixRailInsets(host: View?, rail: View?) {
+        if (host == null || rail == null) return
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(host) { _, insets ->
+            if (rail.visibility != View.VISIBLE) return@setOnApplyWindowInsetsListener insets
+            try {
+            val rtl = host.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val builder = androidx.core.view.WindowInsetsCompat.Builder(insets)
+            for (type in intArrayOf(androidx.core.view.WindowInsetsCompat.Type.systemBars(), androidx.core.view.WindowInsetsCompat.Type.displayCutout(),
+                    androidx.core.view.WindowInsetsCompat.Type.statusBars(), androidx.core.view.WindowInsetsCompat.Type.navigationBars())) {
+                val i = insets.getInsets(type)
+                builder.setInsets(type, if (rtl) androidx.core.graphics.Insets.of(i.left, i.top, 0, i.bottom) else androidx.core.graphics.Insets.of(0, i.top, i.right, i.bottom))
+            }
+            val cutout = insets.displayCutout
+            if (cutout != null && (if (rtl) cutout.safeInsetRight else cutout.safeInsetLeft) > 0 && (if (rtl) cutout.safeInsetLeft else cutout.safeInsetRight) == 0) builder.setDisplayCutout(null)
+            builder.build()
+            } catch (e: Throwable) { insets }
+        }
+        var shown = rail.visibility == View.VISIBLE
+        rail.viewTreeObserver.addOnGlobalLayoutListener {
+            val now = rail.visibility == View.VISIBLE
+            if (now != shown) { shown = now; host.requestApplyInsets() }
+        }
+        host.requestApplyInsets()
     }
 
     data class MoreEntry(val id: Int, val icon: Int, val title: String)

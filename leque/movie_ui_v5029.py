@@ -60,10 +60,15 @@ for name,path in OUTLINE.items():
         '    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8"\n'
         '        android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="'+path+'"/>\n</vector>\n')
 
+# Menu icons carry their own colour (a tint on the menu could be reset, leaving them white).
+MENU_COLORS={'cx_o_live':'#FFFB7185','cx_o_movie':'#FF38BDF8','cx_o_search':'#FFA78BFA','cx_o_radio':'#FFFBBF24','cx_o_more':'#FF34D399'}
+for name,color in MENU_COLORS.items():
+    files[res+"drawable/"+name.replace('cx_o_','cx_m_')+".xml"]=files[res+"drawable/"+name+".xml"].replace('#FFFFFFFF',color).replace('android:strokeWidth="1.8"','android:strokeWidth="2"')
+
 def item(i,icon,title): return '        <item android:id="@+id/'+i+'" android:icon="@drawable/'+icon+'" android:title="'+title+'" />\n'
 HEAD='<?xml version="1.0" encoding="utf-8"?>\n<menu xmlns:android="http://schemas.android.com/apk/res/android">\n'
-MAIN=item("navigation_live","cx_o_live","Live TV")+item("navigation_home","cx_o_movie","Filem")+\
-    item("navigation_search","cx_o_search","@string/title_search")+item("navigation_radio","cx_o_radio","Radio")+item("navigation_cx_more","cx_o_more","Lagi")
+MAIN=item("navigation_live","cx_m_live","Live TV")+item("navigation_home","cx_m_movie","Filem")+\
+    item("navigation_search","cx_m_search","@string/title_search")+item("navigation_radio","cx_m_radio","Radio")+item("navigation_cx_more","cx_m_more","Lagi")
 if 'navigation_library' not in read(res+"menu/cx_rail_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected cx_rail_menu.xml")
 files[res+"menu/cx_rail_menu.xml"]=HEAD+MAIN+"</menu>\n"
 if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("FAIL: V5.0.29 unexpected bottom_nav_menu.xml")
