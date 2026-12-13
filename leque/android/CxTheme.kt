@@ -306,6 +306,31 @@ object CxTheme {
             // Set again once the screen is built, in case something restored the white tint.
             nav.post { runCatching { nav.itemIconTintList = null } }
             nav.itemActiveIndicatorColor = ColorStateList.valueOf(Color.argb(56, 255, 255, 255))
+            // Remote: the icons keep their own colours, so the item the remote is on gets a bright
+            // frame and fill instead (it used to show only by a tint change, now gone).
+            val ctx = nav.context
+            nav.itemBackground = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), solid(ctx, Color.argb(70, 56, 189, 248), 16, Color.WHITE, 3))
+                addState(intArrayOf(android.R.attr.state_hovered), solid(ctx, Color.argb(40, 255, 255, 255), 16))
+                addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+            nav.itemTextColor = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(Color.WHITE, FG, MUTED))
+            // A little bigger while focused, so it is easy to follow from the sofa.
+            nav.post {
+                val items = nav.menu
+                for (i in 0 until items.size()) {
+                    val view = nav.findViewById<View?>(items.getItem(i).itemId) ?: continue
+                    if (view.getTag(R.id.nav_rail_view) != null) continue
+                    view.setTag(R.id.nav_rail_view, true)
+                    val old = view.onFocusChangeListener
+                    view.onFocusChangeListener = View.OnFocusChangeListener { v, has ->
+                        old?.onFocusChange(v, has)
+                        v.animate().scaleX(if (has) 1.12f else 1f).scaleY(if (has) 1.12f else 1f).setDuration(120).start()
+                    }
+                }
+            }
             val menu = nav.menu
             for (i in 0 until menu.size()) {
                 val item = menu.getItem(i)

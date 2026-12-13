@@ -122,12 +122,41 @@ object CxHomeBar {
             inner.addView(sourcePill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(context, 4) })
         }
         bar.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(context, 8) })
+        sourcePill?.tag = "cx_source_pill"
         val side = dp(context, if (tv) 16 else 12)
-        ViewCompat.setOnApplyWindowInsetsListener(bar) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(side + bars.left, bars.top + dp(context, 6), side + bars.right, dp(context, 10)); insets
+        // The Movie page's own root uses up the window insets, so the bar would never hear about the
+        // status bar and slid under it: read the window's insets directly as well.
+        var sides = 0 to 0
+        fun pad(v: View) {
+            val top = statusTop(v)
+            if (v.paddingTop != top + dp(context, 6) || v.paddingLeft != side + sides.first)
+                v.setPadding(side + sides.first, top + dp(context, 6), side + sides.second, dp(context, 10))
         }
+        bar.setPadding(side, dp(context, 6), side, dp(context, 10))
+        ViewCompat.setOnApplyWindowInsetsListener(bar) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            sides = bars.left to bars.right
+            pad(v); insets
+        }
+        bar.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { pad(v); v.post { pad(v) } }
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
+        bar.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> if (v.paddingTop != statusTop(v) + dp(context, 6)) v.post { pad(v) } }
         return bar to sourcePill
+    }
+
+    /** Height of the status bar (and notch) over the top of the page; 0 when the app is not drawn under it. */
+    fun statusTop(v: View): Int {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return 0
+        val insets = ViewCompat.getRootWindowInsets(v) ?: return 0
+        return insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()).top
+    }
+
+    /** Shows the Home source on the bar's source pill. */
+    fun setSource(root: View?, name: String?) {
+        val pill = root?.findViewWithTag<TextView>("cx_source_pill") ?: return
+        pill.text = ms(pill.context, "Sumber: ", "Source: ") + (name ?: "—")
     }
 
     /** Puts the fixed bar on the Movie home; the list scrolls underneath it. */
@@ -190,22 +219,22 @@ object CxHomeProgress {
             setIndicatorColor(*CxTheme.GRADIENT); trackColor = CxTheme.withAlpha(Color.WHITE, 30)
             trackCornerRadius = dp(ctx, 4); trackThickness = dp(ctx, 8); max = 100
         }
-        val percent = TextView(ctx).apply { textSize = 13f; setTextColor(CxTheme.MUTED); gravity = Gravity.CENTER; setPadding(0, dp(ctx, 8), 0, 0) }
+        val percent = TextView(ctx).apply { textSize = 15f; setTypeface(Typeface.DEFAULT, Typeface.BOLD); setTextColor(CxTheme.FG); gravity = Gravity.CENTER; setPadding(0, dp(ctx, 8), 0, 0) }
         card.addView(title)
         card.addView(bar, LinearLayout.LayoutParams(dp(ctx, 260), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 12) })
         card.addView(percent)
         loading.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         val update = {
             val name = api
-            title.text = if (name == null) ms(ctx, "Memuatkan…", "Loading…") else ms(ctx, "Memuatkan $name", "Loading $name")
-            if (total <= 0) {
+            title.text = ms(ctx, "Memuatkan…", "Loading…")
+            if (total <= 0 || name == null) {
                 if (!bar.isIndeterminate) { bar.visibility = View.INVISIBLE; bar.isIndeterminate = true; bar.visibility = View.VISIBLE }
-                percent.text = ms(ctx, "Sedang menghubungi extension…", "Contacting the extension…")
+                percent.text = "0%"
             } else {
                 val pct = (done * 100 / total).coerceIn(0, 100)
                 if (bar.isIndeterminate) { bar.visibility = View.INVISIBLE; bar.isIndeterminate = false; bar.visibility = View.VISIBLE }
                 bar.setProgressCompat(maxOf(pct, 3), true)
-                percent.text = ms(ctx, "$pct%  ·  kategori $done / $total", "$pct%  ·  section $done / $total")
+                percent.text = "$pct%"
             }
         }
         val listener: () -> Unit = { update() }

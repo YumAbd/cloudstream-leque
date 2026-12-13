@@ -54,6 +54,7 @@ OUTLINE={
  'cx_o_genre':'M4,4h7l9,9l-7,7l-9,-9z M8.5,7.5a1,1 0 1,0 0,2a1,1 0 1,0 0,-2z',
  'cx_o_calendar':'M5,6h14a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1V7a1,1 0 0,1 1,-1z M4,10h16 M8,4v4 M16,4v4',
  'cx_o_sort':'M7,4v16 M3.5,16.5L7,20l3.5,-3.5 M13,6h8 M13,11h6 M13,16h4',
+ 'cx_o_grid':'M4,4h6v6H4z M14,4h6v6h-6z M4,14h6v6H4z M14,14h6v6h-6z',
 }
 for name,path in OUTLINE.items():
     files[res+"drawable/"+name+".xml"]=('<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
@@ -80,6 +81,42 @@ if 'navigation_cx_more' not in read(res+"menu/bottom_nav_menu.xml"): sys.exit("F
 files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
 # The More item left the menu, but code still refers to its id.
 files[res+"values/cx_ids.xml"]='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <item name="navigation_cx_more" type="id" />\n</resources>\n'
+
+# V5.0.27-prerelease_v6: the bar shows the Home source; Home follows a source chosen elsewhere
+# (All movies), and the background extension sync no longer restarts the whole Home every 5 minutes.
+p=src+"ui/home/HomeFragment.kt"
+patch(p,"""                homeChangeApi.text = displayApiName
+""","""                homeChangeApi.text = displayApiName
+                com.lagradost.cloudstream3.ui.home.CxHomeBar.setSource(root, displayApiName)
+""")
+patch(p,"""        homeViewModel.loadAndCancel(DataStoreHelper.currentHomePage, false)
+""","""        homeViewModel.loadAndCancel(DataStoreHelper.currentHomePage, DataStoreHelper.currentHomePage.let { wanted ->
+            wanted != null && wanted != randomApi.name && homeViewModel.apiName.value != null && homeViewModel.apiName.value != wanted
+        })
+""")
+p=src+"plugins/LequePluginSync.kt"
+patch(p,"""    private fun cxApplyDefaultHome(activity: Activity, chosen: Pair<String, String>?) {""",
+    """    private fun cxApplyDefaultHome(activity: Activity, chosen: Pair<String, String>?): Boolean {""")
+patch(p,"""            Log.w(TAG, "Default provider not registered")
+            return
+        }""","""            Log.w(TAG, "Default provider not registered")
+            return false
+        }""")
+patch(p,"""        if (current.isNullOrBlank() || current == previous || current == api.name) {
+            DataStoreHelper.currentHomePage = api.name
+            prefs.edit().putString(APPLIED_DEFAULT, api.name).apply()
+        }""","""        if (current.isNullOrBlank() || current == previous || current == api.name) {
+            DataStoreHelper.currentHomePage = api.name
+            prefs.edit().putString(APPLIED_DEFAULT, api.name).apply()
+            return current != api.name
+        }
+        return false""")
+patch(p,"""                cxApplyDefaultHome(activity, chosen)
+""","""                val cxHomeChanged = cxApplyDefaultHome(activity, chosen)
+""")
+patch(p,"""                MainActivity.afterPluginsLoadedEvent.invoke(true)""",
+    """                // Restart Home only when something changed (it used to reload every 5 minutes).
+                MainActivity.afterPluginsLoadedEvent.invoke(successes > 0 || removed > 0 || cxHomeChanged)""")
 
 # A test build (5.0.27-prerelease_v2) is offered the release of the same number (5.0.27).
 p=src+"utils/InAppUpdater.kt"

@@ -141,6 +141,7 @@ class CxBrowseFragment : Fragment() {
     private var loading: Job? = null
     /** True from the first request of a page until its last answer. */
     private var isLoading = false
+    private var focusGiven = false
     /** null = all extensions. */
     private var source: String? = null
 
@@ -149,15 +150,12 @@ class CxBrowseFragment : Fragment() {
     private lateinit var count: TextView
     private lateinit var status: TextView
     private lateinit var progress: com.google.android.material.progressindicator.LinearProgressIndicator
-    private lateinit var genreRow: LinearLayout
-    private var genreRowKeys: List<String> = emptyList()
     private var loadDone = 0
     private var loadTotal = 0
     private lateinit var sourcePill: TextView
     private lateinit var genrePill: TextView
     private lateinit var yearPill: TextView
     private lateinit var sortPill: TextView
-    private val sizePills = mutableListOf<TextView>()
 
     private fun matchesType(t: TvType?): Boolean = when (type) {
         "movie" -> t == null || t in setOf(TvType.Movie, TvType.AnimeMovie, TvType.Documentary, TvType.Torrent)
@@ -219,20 +217,27 @@ class CxBrowseFragment : Fragment() {
         yearPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_calendar, iconColor = Color.rgb(96, 165, 250)) { chooseYear() }
         sortPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_sort, iconColor = Color.rgb(244, 114, 182)) { chooseSort() }
         filters.addView(genrePill, lp()); filters.addView(yearPill, lp()); filters.addView(sortPill, lp())
-        filters.addView(View(ctx), LinearLayout.LayoutParams(dp(8), 1))
-        listOf(t("Kecil", "Small"), t("Sederhana", "Medium"), t("Besar", "Large")).forEachIndexed { i, label ->
-            val p = CxTheme.pill(ctx, label, i == posterSize) {
-                prefs.edit().putInt("cx_browse_size", i).apply()
-                sizePills.forEachIndexed { j, other -> CxTheme.setPillSelected(other, j == i) }
-                updateSpan(grid.width); grid.adapter?.notifyDataSetChanged()
-            }
-            sizePills += p; filters.addView(p, lp())
+        // Poster size: one grid button with a small drop-down (Small / Medium / Large).
+        val sizeButton = ImageView(ctx).apply {
+            setImageResource(R.drawable.cx_o_grid); imageTintList = android.content.res.ColorStateList.valueOf(Color.rgb(45, 212, 191))
+            contentDescription = t("Saiz poster", "Poster size")
+            androidx.appcompat.widget.TooltipCompat.setTooltipText(this, contentDescription)
+            background = CxTheme.pillStates(ctx); val p = dp(10); setPadding(p, p, p, p)
+            isFocusable = true; isClickable = true
         }
+        sizeButton.setOnClickListener { v ->
+            val labels = listOf(t("Kecil", "Small"), t("Sederhana", "Medium"), t("Besar", "Large"))
+            val menu = androidx.appcompat.widget.PopupMenu(ctx, v)
+            labels.forEachIndexed { i, label -> menu.menu.add(0, i, i, label).apply { isCheckable = true; isChecked = i == posterSize } }
+            menu.menu.setGroupCheckable(0, true, true)
+            menu.setOnMenuItemClickListener { item ->
+                prefs.edit().putInt("cx_browse_size", item.itemId).apply()
+                updateSpan(grid.width); grid.adapter?.notifyDataSetChanged(); true
+            }
+            menu.show()
+        }
+        filters.addView(sizeButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) })
         root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(filters) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
-        // Genres of the source as coloured pills (filled in as they load).
-        genreRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(genreRow) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
         // Loading: a moving gradient bar right under the filters, easy to see.
         progress = com.google.android.material.progressindicator.LinearProgressIndicator(ctx).apply {
@@ -292,27 +297,6 @@ class CxBrowseFragment : Fragment() {
         CxTheme.setPillSelected(yearPill, year != null)
     }
 
-    private fun updateGenreRow() {
-        val sections = all.filter { matchesType(it.item.type) }.map { it.section }.distinct()
-        val keys = listOf("") + sections
-        if (keys == genreRowKeys && genreRow.childCount == keys.size) {
-            for (i in 0 until genreRow.childCount) CxTheme.setPillSelected(genreRow.getChildAt(i) as TextView, (keys[i].ifEmpty { null }) == genre)
-            return
-        }
-        genreRowKeys = keys
-        genreRow.removeAllViews()
-        if (sections.size < 2) return
-        keys.forEach { key ->
-            val label = key.ifEmpty { t("Semua", "All") }
-            val color = if (key.isEmpty()) CxTheme.ACCENT else CxTheme.colorFor(key)
-            val p = CxTheme.colorPill(requireContext(), label, color, (key.ifEmpty { null }) == genre) {
-                genre = key.ifEmpty { null }; refresh()
-            }
-            p.textSize = 13f
-            genreRow.addView(p, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
-        }
-    }
-
     private fun sortNames() = listOf(t("Terkini", "Latest"), t("A – Z", "A – Z"), t("Tahun terbaru", "Newest year"))
 
     private fun choose(title: String, names: List<String>, selected: Int, pick: (Int) -> Unit) {
@@ -328,7 +312,12 @@ class CxBrowseFragment : Fragment() {
         val names = listOf(t("Semua extension", "All extensions")) + apis
         choose(t("Sumber", "Source"), names, source?.let { apis.indexOf(it) + 1 } ?: 0) { i ->
             val next = if (i == 0) null else apis[i - 1]
-            if (next != source) { source = next; reload() }
+            if (next != source) {
+                source = next
+                // The same source on the Movie home (All extensions only applies here).
+                if (next != null) DataStoreHelper.currentHomePage = next
+                reload()
+            }
         }
     }
 
@@ -424,17 +413,27 @@ class CxBrowseFragment : Fragment() {
             else -> list
         }
         shown = list
+        // Remote: once the first posters are in, put the focus on the first one (unless the user
+        // is already somewhere on this page or in the side menu).
+        if (tv && !focusGiven && list.isNotEmpty()) {
+            focusGiven = true
+            grid.post {
+                val inRail = activity?.findViewById<View?>(R.id.nav_rail_view)?.hasFocus() == true
+                if (isAdded && !inRail && view?.findFocus().let { it == null || it === grid }) {
+                    (layout.findViewByPosition(0) ?: grid.getChildAt(0))?.requestFocus()
+                }
+            }
+        }
         val busy = isLoading
         count.text = if (malay) "${list.size} tajuk" else "${list.size} titles"
         grid.adapter?.notifyDataSetChanged()
         progress.visibility = if (busy) View.VISIBLE else View.GONE
-        val name = source ?: t("semua extension", "all extensions")
         when {
             // Still loading: say so (with progress), never "no titles".
             busy && list.isEmpty() -> {
                 status.visibility = View.VISIBLE
-                status.text = t("Memuatkan tajuk dari ", "Loading titles from ") + name + "…" +
-                    (if (loadTotal > 1) "\n" + t("Kategori ", "Sections ") + "$loadDone / $loadTotal" else "")
+                status.text = t("Memuatkan…", "Loading…") +
+                    (if (loadTotal > 0) "  " + (loadDone * 100 / loadTotal).coerceIn(0, 100) + "%" else "")
             }
             list.isEmpty() -> {
                 status.visibility = View.VISIBLE
@@ -443,7 +442,6 @@ class CxBrowseFragment : Fragment() {
             }
             else -> status.visibility = View.GONE
         }
-        updateGenreRow()
         updatePills()
     }
 
@@ -452,6 +450,12 @@ class CxBrowseFragment : Fragment() {
     private val skeleton get() = shown.isEmpty() && isLoading
 
     private inner class Adapter : RecyclerView.Adapter<Holder>() {
+        init { setHasStableIds(true) }
+
+        override fun getItemId(position: Int): Long =
+            shown.getOrNull(position)?.let { (it.item.apiName + "|" + it.item.url).hashCode().toLong() and 0xffffffffL }
+                ?: (-1L - position)
+
         // While the first titles load: grey poster shapes that gently pulse.
         override fun getItemCount() = if (skeleton) layout.spanCount * 3 else shown.size
 
