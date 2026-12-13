@@ -82,7 +82,7 @@ object CxLive {
     /** Sources and the "own playlists" permission from the server; the last answer when offline. */
     fun config(context: Context, fresh: Boolean): Config {
         val p = prefs(context)
-        if (fresh) {
+        if (fresh || p.getString("config", null) == null) {
             try {
                 val r = CxWorkerActivation.signedPost(context, "/api/device/live")
                 p.edit().putString("config", r.toString()).apply()

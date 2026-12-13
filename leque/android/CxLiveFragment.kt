@@ -329,7 +329,9 @@ class CxLiveFragment : Fragment() {
         updateMiniBar()
         // The last search survives the player (the view is created again when coming back).
         if (lastQuery.isNotEmpty()) search.setText(lastQuery)
-        reload(fresh = !loadedOnce)
+        // Live TV always fetches the playlists again (stream links change); Radio uses its saved
+        // stations (12 hours) and fetches only with the refresh button or when none are saved.
+        reload(fresh = !radio)
         loadedOnce = true
     }
 
