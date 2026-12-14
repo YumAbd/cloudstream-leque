@@ -252,6 +252,13 @@ class CxLiveFragment : Fragment() {
         header.addView(progress, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) })
         addButton = iconButton(R.drawable.cx_ic_add, "Tambah playlist") { addPlaylistDialog() }
         phoneButton = iconButton(R.drawable.cx_ic_phone, "Hantar dari telefon") { phoneDialog() }
+        if (radio) {
+            // Radio: stations as a grid of tiles or as a list (remembered).
+            viewButton = iconButton(if (radioList) R.drawable.cx_o_grid else R.drawable.cx_o_list,
+                if (radioList) "Paparan grid" else "Paparan senarai") { toggleRadioView() }
+            viewButton?.imageTintList = ColorStateList.valueOf(Color.rgb(45, 212, 191))
+            header.addView(viewButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(2) })
+        }
         header.addView(iconButton(R.drawable.cx_ic_refresh, "Muat semula") { reload(fresh = true) }, LinearLayout.LayoutParams(dp(44), dp(44)))
         header.addView(addButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(2) })
         header.addView(phoneButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(2) })
@@ -308,8 +315,31 @@ class CxLiveFragment : Fragment() {
         return root
     }
 
+    private var viewButton: ImageButton? = null
+    private val radioPrefs get() = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext())
+    /** Radio stations shown as a list (true) or a grid of tiles (false). */
+    private val radioList get() = radio && radioPrefs.getString("cx_radio_view", "grid") == "list"
+    /** The list rows are used for radio stations (not for its categories). */
+    private val listRows get() = radioList && !showingCategories
+
+    private fun toggleRadioView() {
+        val list = !radioList
+        radioPrefs.edit().putString("cx_radio_view", if (list) "list" else "grid").apply()
+        viewButton?.setImageResource(if (list) R.drawable.cx_o_grid else R.drawable.cx_o_list)
+        val label = if (list) "Paparan grid" else "Paparan senarai"
+        viewButton?.contentDescription = label; viewButton?.let { TooltipCompat.setTooltipText(it, label) }
+        updateSpan(grid.width)
+        grid.adapter?.notifyDataSetChanged()
+    }
+
     private fun updateSpan(widthPx: Int) {
         if (widthPx <= 0 || !isAdded) return
+        if (listRows) {
+            // List: one column on a phone, two on a wide screen / TV.
+            val span = maxOf(1, widthPx / dp(440))
+            if (gridLayout.spanCount != span) { gridLayout.spanCount = span; grid.adapter?.notifyDataSetChanged(); grid.requestLayout() }
+            return
+        }
         val scale = CxLive.gridScale(requireContext(), showingCategories)
         val cell = (dp(if (showingCategories) 170 else if (tv) 150 else 112) * scale).toInt()
         val span = maxOf(if (showingCategories) 2 else if (scale > 1.2f) 2 else 3, widthPx / cell)
@@ -656,14 +686,44 @@ class CxLiveFragment : Fragment() {
         if (current == FAV) select(FAV, false) else grid.adapter?.notifyItemChanged(position)
     }
 
+    /** A radio station as a list row: icon on the left, name and category beside it. */
+    private fun listRow(ctx: android.content.Context): RecyclerView.ViewHolder {
+        val tile = FrameLayout(ctx).apply { background = shape(surfaceHigh, 12) }
+        val initials = TextView(ctx).apply { textSize = 16f; setTypeface(typeface, Typeface.BOLD); setTextColor(muted); gravity = Gravity.CENTER }
+        val logo = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        tile.addView(initials, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        tile.addView(logo, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val star = ImageView(ctx).apply { setImageResource(R.drawable.cx_ic_star); imageTintList = ColorStateList.valueOf(Color.rgb(255, 196, 0)) }
+        val name = TextView(ctx).apply { setTextColor(fg); textSize = 15f; setTypeface(typeface, Typeface.BOLD); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
+        val sub = TextView(ctx).apply { setTextColor(muted); textSize = 12.5f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) }
+        val epg = TextView(ctx).apply { visibility = View.GONE }
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0)
+            addView(name); addView(sub); addView(epg)
+        }
+        val size = (dp(if (tv) 60 else 54) * CxLive.gridScale(ctx, false)).toInt()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+            setPadding(dp(10), dp(8), dp(12), dp(8))
+            addView(tile, LinearLayout.LayoutParams(size, size))
+            addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(star, LinearLayout.LayoutParams(dp(20), dp(20)))
+            background = states(16); isFocusable = true; isClickable = true; isLongClickable = true
+        }
+        row.tag = Holder(tile, initials, logo, name, sub, star, epg)
+        return object : RecyclerView.ViewHolder(row) {}
+    }
+
     // ---------------- grid ----------------
     private class Holder(val tile: FrameLayout, val initials: TextView, val logo: ImageView, val name: TextView, val sub: TextView, val star: ImageView, val epg: TextView)
 
     private inner class GridAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = if (showingCategories) catTiles().size else shown.size
-        override fun getItemViewType(position: Int) = if (showingCategories) 1 else 0
+        override fun getItemViewType(position: Int) = if (showingCategories) 1 else if (listRows) 2 else 0
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             val ctx = parent.context
+            if (viewType == 2) return listRow(ctx)
             val tile = FrameLayout(ctx).apply { background = shape(surfaceHigh, 12) }
             val initials = TextView(ctx).apply { textSize = if (viewType == 1) 26f else 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(muted); gravity = Gravity.CENTER }
             val logo = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }

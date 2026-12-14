@@ -34,7 +34,8 @@ res="app/src/main/res/"
 # (The Live TV sources are copied by live_tv_v5024.py from this same folder, so its changes are in.)
 for name,dest in (("CxScreen.kt","ui/CxScreen.kt"),("CxTheme.kt","ui/CxTheme.kt"),("CxBrowseFragment.kt","ui/home/CxBrowseFragment.kt"),("CxHome.kt","ui/home/CxHome.kt"),("CxMainCache.kt","ui/CxMainCache.kt")):
     files[src+dest]=(HERE/"android"/name).read_text(encoding="utf8")
-binaries={res+"drawable-nodpi/cx_bg_nature.webp":HERE/"android"/"res"/"cx_bg_nature.webp"}
+# Background pictures (drawn by leque/make_backgrounds.py, already blurred); one is picked at random.
+binaries={res+"drawable-nodpi/cx_bg_%d.webp"%i:HERE/"android"/"res"/("cx_bg_%d.webp"%i) for i in (1,2,3)}
 
 # Outline icons (24dp, white stroke; each place tints them in its own colour).
 OUTLINE={
@@ -55,6 +56,7 @@ OUTLINE={
  'cx_o_calendar':'M5,6h14a1,1 0 0,1 1,1v12a1,1 0 0,1 -1,1H5a1,1 0 0,1 -1,-1V7a1,1 0 0,1 1,-1z M4,10h16 M8,4v4 M16,4v4',
  'cx_o_sort':'M7,4v16 M3.5,16.5L7,20l3.5,-3.5 M13,6h8 M13,11h6 M13,16h4',
  'cx_o_grid':'M4,4h6v6H4z M14,4h6v6h-6z M4,14h6v6H4z M14,14h6v6h-6z',
+ 'cx_o_list':'M9,6h11 M9,12h11 M9,18h11 M4.5,5.5h1v1h-1z M4.5,11.5h1v1h-1z M4.5,17.5h1v1h-1z',
 }
 for name,path in OUTLINE.items():
     files[res+"drawable/"+name+".xml"]=('<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'

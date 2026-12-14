@@ -70,7 +70,9 @@ object CxHomeTabs {
             Triple(if (malay) "Kegemaran" else "Favourites", R.drawable.cx_o_heart, Color.rgb(244, 114, 182)),
         )
         labels.forEachIndexed { i, (label, icon, color) ->
-            val pill = CxTheme.pill(context, label, i == selected, icon, color) { v ->
+            // Home and Favourites: icon only (the name shows as a tooltip / for TalkBack).
+            val iconOnly = i == 0 || i == 3
+            val pill = CxTheme.pill(context, if (iconOnly) "" else label, i == selected, icon, color) { v ->
                 if (i == selected) return@pill
                 val activity = com.lagradost.cloudstream3.CommonActivity.activity ?: return@pill
                 when (i) {
@@ -78,6 +80,14 @@ object CxHomeTabs {
                     1, 2 -> activity.navigate(R.id.navigation_cx_browse, Bundle().apply { putString("type", if (i == 1) "movie" else "series") })
                     3 -> activity.navigate(R.id.navigation_library)
                 }
+            }
+            if (iconOnly) {
+                pill.contentDescription = label
+                androidx.appcompat.widget.TooltipCompat.setTooltipText(pill, label)
+                pill.compoundDrawablePadding = 0
+                val h = CxTheme.dp(context, 15); val v = CxTheme.dp(context, 11)
+                pill.setPadding(h, v, h, v)
+                pill.compoundDrawablesRelative[0]?.let { d -> val s = CxTheme.dp(context, 20); d.setBounds(0, 0, s, s); pill.setCompoundDrawablesRelative(d, null, null, null) }
             }
             row.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = CxTheme.dp(context, 8)

@@ -187,7 +187,9 @@ object CxTheme {
                 inSampleSize = if (max(metrics.widthPixels, metrics.heightPixels) < 1000) 2 else 1
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeResource(context.resources, R.drawable.cx_bg_nature, opts)
+            // One of three soft, blurred pictures, chosen at random each time the app starts.
+            val pictures = intArrayOf(R.drawable.cx_bg_1, R.drawable.cx_bg_2, R.drawable.cx_bg_3)
+            BitmapFactory.decodeResource(context.resources, pictures[kotlin.random.Random.nextInt(pictures.size)], opts)
         }
         cached = bmp
         bmp?.let { CoverDrawable(it) }
