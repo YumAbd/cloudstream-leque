@@ -48,6 +48,12 @@ object CxMainCache {
     /** When the lists now shown on the Movie home were fetched from the extension. */
     private val shownAt = ConcurrentHashMap<String, Long>()
 
+    /** Extensions that have opened their site since the app started. */
+    private val opened = ConcurrentHashMap.newKeySet<String>()
+
+    /** True the first time [api] is used since the app started (its site has not been opened yet). */
+    fun firstUse(api: String): Boolean = opened.add(api)
+
     /** The user picked [api] (or pressed Reload): fetch it fresh. */
     fun invalidate(api: String?) { if (api != null) notBefore[api] = System.currentTimeMillis() }
 

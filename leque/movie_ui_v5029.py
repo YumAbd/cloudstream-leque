@@ -93,8 +93,18 @@ patch(p,"""    suspend fun getMainPage(page: Int, nameIndex: Int? = null): Resou
         val cached = runCatching { cxCache.read(api, page, nameIndex) }.getOrNull()
         if (cached != null && cached.fresh(api.name)) {
             cxCache.served(api.name, page, nameIndex, cached.savedAt)
+            if (cxCache.firstUse(api.name)) {
+                // 5.0.29: the extension has not opened its site yet since the app started. Some find
+                // their current address or get their cookies there and need it before a film can
+                // play, so it is done now in the background (the saved lists are shown meanwhile).
+                ioSafe {
+                    val fresh = cxNetMainPage(page, nameIndex)
+                    if (fresh is Resource.Success) runCatching { cxCache.write(api, page, nameIndex, fresh.value) }
+                }
+            }
             return Resource.Success(cached.data)
         }
+        cxCache.firstUse(api.name)
         val result = cxNetMainPage(page, nameIndex)
         if (result is Resource.Success) {
             runCatching { cxCache.write(api, page, nameIndex, result.value) }
@@ -108,6 +118,10 @@ patch(p,"""    suspend fun getMainPage(page: Int, nameIndex: Int? = null): Resou
     }
 
     private suspend fun cxNetMainPage(page: Int, nameIndex: Int?): Resource<List<HomePageResponse?>> {
+""")
+patch(p,"""import com.lagradost.cloudstream3.utils.Coroutines.atomicListOf
+""","""import com.lagradost.cloudstream3.utils.Coroutines.atomicListOf
+import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 """)
 p=src+"ui/home/HomeViewModel.kt"
 patch(p,"""        ioSafe {

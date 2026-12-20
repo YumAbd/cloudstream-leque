@@ -8,6 +8,9 @@ The device ran out of room for new threads for a moment; only that background ne
 The app's crash handler used to end the whole app for it. Now, for this error on a thread other
 than the main one, it is written to the log and the app keeps running (the task is simply lost,
 as if the network request had failed). Every other error still goes to the normal crash screen.
+
+5.0.29: also "FinalizerWatchdogDaemon: ...finalize() timed out after 10 seconds" (Android 7 tablet,
+2 GB): Android's own clean-up thread was too slow while memory was being freed; ignored the same way.
 """
 from pathlib import Path
 import sys
@@ -23,6 +26,12 @@ after = """    override fun uncaughtException(thread: Thread, error: Throwable) 
         if (error is OutOfMemoryError && error.message?.contains("pthread_create") == true &&
             thread !== android.os.Looper.getMainLooper().thread) {
             android.util.Log.e("CxCrashGuard", "Background thread could not start a thread: " + thread.name, error)
+            return
+        }
+        // 5.0.29: Android's own clean-up watchdog on slow, low-memory devices (an object's clean-up
+        // took over 10 seconds while memory was being freed). Not an app fault; the app keeps running.
+        if (error is java.util.concurrent.TimeoutException && thread.name == "FinalizerWatchdogDaemon") {
+            android.util.Log.e("CxCrashGuard", "Finalizer timed out (slow device)", error)
             return
         }
         try {"""
