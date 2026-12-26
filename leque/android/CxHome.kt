@@ -34,6 +34,9 @@ import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.ui.CxScreen
 import com.lagradost.cloudstream3.ui.CxTheme
+import com.lagradost.cloudstream3.ui.CxHomeExtras
+import com.lagradost.cloudstream3.ui.CxLite
+import com.lagradost.cloudstream3.ui.CxVoice
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.result.ResultViewModel2
 import com.lagradost.cloudstream3.ui.result.START_ACTION_RESUME_LATEST
@@ -97,9 +100,17 @@ object CxHomeBar {
             text = "CloudXtream"; textSize = if (tv) 21f else 19f; setTypeface(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(CxTheme.FG); setPadding(dp(context, 6), 0, 0, 0); setSingleLine(true)
         })
+        if (CxHomeExtras.kids(context)) row.addView(TextView(context).apply {
+            text = ms(context, "🧸 Kanak-kanak", "🧸 Kids"); textSize = 12f; setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.rgb(4, 18, 30)); background = CxTheme.solid(context, Color.rgb(251, 191, 36), 12)
+            setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(context, 10) })
         row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         val gap = dp(context, 8)
         fun add(v: View) = row.addView(v, LinearLayout.LayoutParams(dp(context, 42), dp(context, 42)).apply { marginStart = gap })
+        if (CxVoice.available(context)) add(iconButton(context, R.drawable.cx_o_mic, Color.rgb(251, 113, 133), ms(context, "Carian suara", "Voice search")) {
+            context.getActivity()?.let { CxVoice.start(it) }
+        })
         add(iconButton(context, R.drawable.cx_o_search, Color.rgb(167, 139, 250), ms(context, "Cari", "Search")) {
             context.getActivity()?.navigate(R.id.navigation_search)
         })
@@ -289,6 +300,7 @@ object CxHero {
             val index = oldBlock?.let { root.indexOfChild(it) + 1 } ?: minOf(1, root.childCount)
             root.addView(hero, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+        runCatching { CxHomeLive.bind(root, hero) }
         val state = hero.getTag(R.id.home_preview_viewpager) as State
         when (preview) {
             is Resource.Success -> {
@@ -309,7 +321,7 @@ object CxHero {
             override fun run() {
                 val count = adapter.items.size
                 val idle = System.currentTimeMillis() - lastTouch > 8000
-                if (count > 1 && idle && pager.isAttachedToWindow && !pager.hasFocus()) {
+                if (count > 1 && idle && pager.isAttachedToWindow && !pager.hasFocus() && !CxLite.on(pager.context)) {
                     pager.setCurrentItem((pager.currentItem + 1) % count, true)
                 }
                 handler.postDelayed(this, 7000)
@@ -450,12 +462,12 @@ object CxHero {
                 h.meta.text = ""; h.tags.text = ""; h.plot.text = ""
                 h.poster.setImageDrawable(null); h.bg.setImageDrawable(null)
                 listOf(h.play, h.save, h.info).forEach { it.visibility = View.INVISIBLE }
-                if (pulse == null) {
+                if (pulse == null && !CxLite.on(ctx)) {
                     val a = android.animation.ObjectAnimator.ofFloat(h.poster, View.ALPHA, 0.35f, 1f).apply {
                         duration = 800; repeatCount = android.animation.ValueAnimator.INFINITE; repeatMode = android.animation.ValueAnimator.REVERSE
                     }
                     h.itemView.setTag(R.id.home_preview_viewpager, a); a.start()
-                } else if (!pulse.isStarted) pulse.start()
+                } else if (pulse != null && !pulse.isStarted) pulse.start()
                 return
             }
             pulse?.cancel(); h.poster.alpha = 1f
@@ -478,6 +490,9 @@ object CxHero {
             h.poster.setOnClickListener { v -> onUserAction(); viewModel.click(LoadClickCallback(0, v, position, item)) }
             h.itemView.setOnTouchListener { _, _ -> onUserAction(); false }
             val id = item.getId()
+            // Started before: the button says Continue (it resumes where the user stopped).
+            val resume = runCatching { DataStoreHelper.getLastWatched(id) }.getOrNull()
+            h.play.text = if (resume != null) ms(ctx, "Sambung", "Continue") else ms(ctx, "Tonton", "Play")
             h.save.text = watchLabel(ctx, DataStoreHelper.getResultWatchState(id))
             h.save.setOnClickListener { v ->
                 onUserAction()
@@ -494,5 +509,88 @@ object CxHero {
                 }
             }
         }
+    }
+}
+
+/**
+ * Live TV favourites on the Movie Home (5.0.30): one row of the user's favourite channels, with
+ * the programme on now when a guide is already loaded (Home never downloads a guide itself).
+ */
+object CxHomeLive {
+    private const val TAG = "cx_home_live"
+
+    fun bind(header: ViewGroup, after: View?) {
+        val ctx = header.context
+        val favourites = runCatching { com.lagradost.cloudstream3.ui.live.CxLive.favourites(ctx, "") }.getOrDefault(emptyList())
+        var box = header.findViewWithTag<LinearLayout>(TAG)
+        if (favourites.isEmpty()) { box?.visibility = View.GONE; return }
+        if (box == null) {
+            box = LinearLayout(ctx).apply { tag = TAG; orientation = LinearLayout.VERTICAL; setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 4)) }
+            val index = after?.let { header.indexOfChild(it) + 1 }?.takeIf { it > 0 } ?: minOf(1, header.childCount)
+            header.addView(box, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        box.visibility = View.VISIBLE
+        box.removeAllViews()
+        box.addView(TextView(ctx).apply {
+            text = ms(ctx, "📺 Live TV kegemaran", "📺 Favourite Live TV"); textSize = 17f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD); setTextColor(CxTheme.FG); setPadding(dp(ctx, 4), 0, 0, dp(ctx, 8))
+        })
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val guide = com.lagradost.cloudstream3.ui.live.CxEpg.loadedGuide()
+        val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        favourites.take(20).forEachIndexed { i, c ->
+            val tile = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8))
+                background = StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), CxTheme.solid(ctx, Color.argb(70, 56, 189, 248), 16, Color.WHITE, 2))
+                    addState(intArrayOf(), CxTheme.solid(ctx, CxTheme.SURFACE, 16, CxTheme.STROKE))
+                }
+                isFocusable = true; isClickable = true
+                setOnClickListener { play(ctx, favourites, i) }
+            }
+            val logo = FrameLayout(ctx).apply { background = CxTheme.solid(ctx, CxTheme.SURFACE_HIGH, 12) }
+            val initials = TextView(ctx).apply {
+                text = c.name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
+                textSize = 18f; setTypeface(Typeface.DEFAULT, Typeface.BOLD); setTextColor(CxTheme.MUTED); gravity = Gravity.CENTER
+            }
+            val image = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; val p = dp(ctx, 8); setPadding(p, p, p, p) }
+            logo.addView(initials, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            logo.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            c.logo?.let { url -> initials.visibility = View.INVISIBLE; image.loadImage(url) }
+            tile.addView(logo, LinearLayout.LayoutParams(dp(ctx, 112), dp(ctx, 66)))
+            tile.addView(TextView(ctx).apply {
+                text = c.name; textSize = 13f; setTextColor(CxTheme.FG); setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER; setPadding(0, dp(ctx, 6), 0, 0)
+            }, LinearLayout.LayoutParams(dp(ctx, 112), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val now = guide?.let { runCatching { com.lagradost.cloudstream3.ui.live.CxEpg.nowNext(it, c).first }.getOrNull() }
+            if (now != null) tile.addView(TextView(ctx).apply {
+                text = "▶ " + now.title + " · " + clock.format(java.util.Date(now.stop))
+                textSize = 11f; setTextColor(Color.rgb(125, 211, 252)); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(dp(ctx, 112), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(tile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 10) })
+        }
+        box.addView(android.widget.HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) })
+    }
+
+    /** Same as in Live TV: the player moves through the favourites with CH+ / CH-. */
+    private fun play(ctx: Context, list: List<com.lagradost.cloudstream3.ui.live.LiveChannel>, index: Int) {
+        val c = list.getOrNull(index) ?: return
+        val activity = ctx.getActivity() ?: return
+        com.lagradost.cloudstream3.ui.live.CxLive.addRecent(ctx, c, "")
+        com.lagradost.cloudstream3.ui.live.CxRadio.stop()
+        if (c.isYoutube) {
+            activity.startActivity(android.content.Intent(activity, com.lagradost.cloudstream3.ui.live.CxYoutubeActivity::class.java)
+                .putExtra("channel", c.url.removePrefix("youtube:")).putExtra("title", c.name))
+            return
+        }
+        val playable = list.filter { !it.isYoutube }.ifEmpty { listOf(c) }
+        val at = playable.indexOf(c).coerceAtLeast(0)
+        val title = ms(ctx, "Kegemaran", "Favourites")
+        com.lagradost.cloudstream3.ui.live.CxLive.playing = playable
+        if (com.lagradost.cloudstream3.ui.live.CxLive.classicPlayer(ctx))
+            activity.navigate(R.id.global_to_navigation_player, com.lagradost.cloudstream3.ui.player.GeneratorPlayer.newInstance(
+                com.lagradost.cloudstream3.ui.live.CxLiveGenerator(playable, title), at))
+        else com.lagradost.cloudstream3.ui.live.CxLivePlayerActivity.start(ctx, playable, at, title, null)
     }
 }

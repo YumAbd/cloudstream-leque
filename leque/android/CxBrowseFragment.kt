@@ -544,13 +544,13 @@ class CxBrowseFragment : Fragment() {
                 h.title.text = ""; h.sub.text = ""; h.badge.visibility = View.GONE
                 h.poster.loadImage(null as String?); h.poster.setImageDrawable(null)
                 h.itemView.setOnClickListener(null); h.itemView.isFocusable = false
-                if (pulse == null) {
+                if (pulse == null && !com.lagradost.cloudstream3.ui.CxLite.on(h.itemView.context)) {
                     val anim = android.animation.ObjectAnimator.ofFloat(h.itemView, View.ALPHA, 0.35f, 0.9f).apply {
                         duration = 750; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
                         startDelay = (position % layout.spanCount) * 90L
                     }
                     h.itemView.setTag(R.id.home_preview_viewpager, anim); anim.start()
-                } else if (!pulse.isStarted) pulse.start()
+                } else if (pulse != null && !pulse.isStarted) pulse.start()
                 return
             }
             pulse?.cancel(); h.itemView.alpha = 1f; h.itemView.isFocusable = true

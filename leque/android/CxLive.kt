@@ -707,6 +707,9 @@ object CxEpg {
 
     fun key(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
 
+    /** A guide already in memory (Home strip: shown only if Live TV loaded one, never fetched there). */
+    fun loadedGuide(): Map<String, List<Prog>>? = synchronized(memory) { memory.values.maxByOrNull { it.first }?.second }
+
     private val prefix = Regex("^\\s*[a-z]{2,3}\\s*[:|\\-]\\s*", RegexOption.IGNORE_CASE)
     private val brackets = Regex("[\\(\\[\\{][^\\)\\]\\}]*[\\)\\]\\}]")
     private val noise = Regex("\\b(fhd|uhd|hd|sd|4k|8k|hevc|h265|backup|bk)\\b", RegexOption.IGNORE_CASE)

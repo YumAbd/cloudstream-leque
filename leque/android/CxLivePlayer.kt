@@ -539,13 +539,32 @@ class CxLivePlayerActivity : AppCompatActivity() {
             text = t("Tiada jadual (EPG) untuk saluran ini. Playlist perlu menyediakan link EPG (url-tvg).", "No schedule (EPG) for this channel. The playlist needs an EPG link (url-tvg).")
             setTextColor(muted); textSize = 14f
         })
+        if (progs.any { it.start > now }) epgList.addView(TextView(this).apply {
+            text = t("Tekan lama rancangan akan datang untuk peringatan 🔔 (5 minit sebelum mula).", "Long press an upcoming programme for a 🔔 reminder (5 minutes before it starts).")
+            setTextColor(muted); textSize = 12.5f; setPadding(0, 0, 0, dp(6))
+        })
         for (p in progs) {
             val on = p.start <= now && now < p.stop
+            val upcoming = p.start > now
             epgList.addView(TextView(this).apply {
-                text = time.format(Date(p.start)) + " – " + time.format(Date(p.stop)) + "    " + p.title + if (on) t("   ● Sekarang", "   ● Now") else ""
+                fun label() = time.format(Date(p.start)) + " – " + time.format(Date(p.stop)) + "    " + p.title +
+                    (if (on) t("   ● Sekarang", "   ● Now") else "") +
+                    (if (upcoming && com.lagradost.cloudstream3.ui.CxReminders.isSet(this@CxLivePlayerActivity, c.name, p.start)) "   🔔" else "")
+                text = label()
                 setTextColor(if (on) accent else fg); textSize = 15f; setPadding(0, dp(6), 0, dp(6))
                 if (on) setTypeface(typeface, Typeface.BOLD)
                 isFocusable = true
+                if (upcoming) {
+                    // Long press (or long OK on the remote): reminder on / off.
+                    isLongClickable = true
+                    setOnLongClickListener {
+                        val set = com.lagradost.cloudstream3.ui.CxReminders.toggle(this@CxLivePlayerActivity, c.name, p.title, p.start)
+                        text = label()
+                        Toast.makeText(this@CxLivePlayerActivity, if (set) t("🔔 Peringatan ditetapkan: ", "🔔 Reminder set: ") + p.title
+                            else t("Peringatan dibuang", "Reminder removed"), Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                }
             })
         }
         epgPanel.visibility = View.VISIBLE

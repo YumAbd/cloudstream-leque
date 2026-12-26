@@ -85,8 +85,9 @@ object CxTheme {
         R.id.navigation_settings to Color.rgb(244, 114, 182),
     )
 
+    /** The picture behind the screens: on unless turned off, or Light mode is on (5.0.30). */
     fun enabled(context: Context) =
-        PreferenceManager.getDefaultSharedPreferences(context).getBoolean(KEY, true)
+        PreferenceManager.getDefaultSharedPreferences(context).getBoolean(KEY, true) && !CxLite.on(context)
 
     fun setEnabled(context: Context, on: Boolean) =
         PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(KEY, on).apply()
@@ -178,9 +179,16 @@ object CxTheme {
     }
 
     private var cached: Bitmap? = null
+    private var cachedKids = false
 
     private fun background(context: Context): Drawable? = runCatching {
-        val bmp = cached ?: run {
+        // Kids profile: a bright, happy picture (5.0.30).
+        val kids = CxHomeExtras.kids(context)
+        if (kids != cachedKids) { cached = null; cachedKids = kids }
+        val bmp = cached ?: if (kids) run {
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            BitmapFactory.decodeResource(context.resources, R.drawable.cx_bg_kids, opts)
+        } else run {
             val metrics = context.resources.displayMetrics
             val opts = BitmapFactory.Options().apply {
                 // Small screens do not need the full picture.

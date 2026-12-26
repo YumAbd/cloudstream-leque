@@ -250,24 +250,28 @@ object CxInput {
         return true
     }
 
-    private fun openSearch(activity: Activity, text: String) {
-        if (fillSearch(activity, text)) return
+    /** Voice search: opens the Search page and searches for [text] straight away. */
+    fun searchFor(activity: Activity, text: String) = openSearch(activity, text, submit = true)
+
+    private fun openSearch(activity: Activity, text: String, submit: Boolean = false) {
+        if (fillSearch(activity, text, submit)) return
         activity.findViewById<NavigationRailView>(R.id.nav_rail_view)?.selectedItemId = R.id.navigation_search
         activity.findViewById<BottomNavigationView>(R.id.nav_view)?.selectedItemId = R.id.navigation_search
         // The Search page needs a moment to appear.
         var tries = 0
         fun retry() {
             if (activity.isFinishing || activity.isDestroyed) return
-            if (fillSearch(activity, text) || ++tries > 10) return
+            if (fillSearch(activity, text, submit) || ++tries > 10) return
             main.postDelayed({ retry() }, 150)
         }
         main.postDelayed({ retry() }, 150)
     }
 
     /** Puts the typed text in the visible Search box (without searching yet) and focuses it. */
-    private fun fillSearch(activity: Activity, text: String): Boolean {
+    private fun fillSearch(activity: Activity, text: String, submit: Boolean = false): Boolean {
         val box = activity.findViewById<SearchView>(R.id.main_search) ?: return false
         if (!box.isShown) return false
+        if (submit) { box.setQuery(text, true); box.clearFocus(); return true }
         box.setQuery(box.query.toString() + text, false)
         box.requestFocusFromTouch()
         box.isIconified = false

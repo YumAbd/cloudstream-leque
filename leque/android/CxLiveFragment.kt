@@ -852,7 +852,15 @@ class CxLiveFragment : Fragment() {
         }
         bar.addView(art, LinearLayout.LayoutParams(dp(48), dp(48)))
         bar.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Sleep timer: the station stops after the chosen time.
+        val sleep = ImageButton(ctx).apply {
+            setImageResource(R.drawable.cx_o_timer); imageTintList = ColorStateList.valueOf(Color.rgb(167, 139, 250)); background = states(22, Color.TRANSPARENT)
+            setPadding(dp(10), dp(10), dp(10), dp(10)); scaleType = ImageView.ScaleType.FIT_CENTER; isFocusable = true; contentDescription = "Pemasa tidur"
+            TooltipCompat.setTooltipText(this, "Pemasa tidur")
+            setOnClickListener { com.lagradost.cloudstream3.ui.CxSleep.choose(ctx) { updateMiniBar() } }
+        }
         bar.addView(toggle, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(sleep, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
         bar.addView(stop, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
         bar.tag = listOf(art, name, state, toggle)
         miniBar = bar
@@ -872,7 +880,7 @@ class CxLiveFragment : Fragment() {
             CxRadio.State.PLAYING -> "Sedang dimainkan"
             CxRadio.State.PAUSED -> "Dijeda"
             CxRadio.State.ERROR -> "Stesen tidak dapat dimainkan"
-        }
+        } + com.lagradost.cloudstream3.ui.CxSleep.minutesLeft().takeIf { it > 0 }?.let { "  ·  ⏾ $it min" }.orEmpty()
         toggle.setImageResource(if (CxRadio.state == CxRadio.State.PLAYING || CxRadio.state == CxRadio.State.LOADING) R.drawable.cx_ic_pause else R.drawable.cx_ic_play)
         if (c.logo != null) art.loadImage(c.logo) else art.setImageResource(R.drawable.cx_radio)
     }

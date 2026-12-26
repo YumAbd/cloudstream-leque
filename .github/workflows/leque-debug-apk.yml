@@ -137,6 +137,7 @@ jobs:
           python3 leque/settings_look_v5031.py upstream
           python3 leque/crash_guard_v5032.py upstream
           python3 leque/report_detail_v5033.py upstream
+          python3 leque/features_v5034.py upstream
           .leque-icon-venv/bin/python leque/apply_branding.py upstream
           git -C upstream add -N app/src/main/java/com/lagradost/cloudstream3/activation/CxWorkerActivation.kt app/src/main/java/com/lagradost/cloudstream3/activation/CxActivationActivity.kt app/src/androidTest/java/com/lagradost/cloudstream3/activation/CxKeystoreProofTest.kt
           git -C upstream diff --check

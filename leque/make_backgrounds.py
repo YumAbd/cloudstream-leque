@@ -5,6 +5,7 @@
 
 Writes leque/android/res/cx_bg_1.webp (the original mountains, blurred), cx_bg_2.webp (a lake at
 night) and cx_bg_3.webp (a pine forest under an aurora). The app picks one at random at start.
+cx_bg_kids.webp (bright sky, sun, rainbow and hills) is shown in a Kids profile.
 """
 from pathlib import Path
 import math
@@ -112,6 +113,31 @@ def forest(rnd):
     return np.asarray(pil).astype(np.float32)
 
 
+def kids(rnd):
+    """Kids profile: a bright sky, a smiling sun, a rainbow and green hills."""
+    img = gradient([(0, (78, 170, 255)), (0.55, (150, 210, 255)), (0.75, (255, 214, 235)), (1, (120, 210, 140))])
+    yy, xx = np.mgrid[0:H, 0:W]
+    # Rainbow arc
+    cx, cy = W * 0.62, H * 0.95
+    r = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+    for i, colour in enumerate(((255, 90, 90), (255, 170, 60), (255, 230, 80), (110, 220, 120), (90, 170, 255), (170, 120, 240))):
+        inner = H * 0.62 + i * 26
+        band = np.clip(1 - np.abs(r - inner - 13) / 13, 0, 1) * 0.75
+        img = img * (1 - band[..., None]) + np.array(colour, dtype=np.float32) * band[..., None]
+    img = glow(img, W * 0.16, H * 0.2, 160, (255, 240, 150), 0.7)
+    img = glow(img, W * 0.16, H * 0.2, 70, (255, 214, 60), 1.0)
+    pil = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(pil)
+    # Clouds
+    for cx0, cy0, sc in ((W * 0.38, H * 0.18, 1.0), (W * 0.82, H * 0.12, 0.8), (W * 0.62, H * 0.32, 0.6)):
+        for dx, dy, rr in ((0, 0, 60), (55, -25, 70), (115, 0, 58), (55, 15, 62)):
+            d.ellipse([cx0 + dx * sc - rr * sc, cy0 + dy * sc - rr * sc, cx0 + dx * sc + rr * sc, cy0 + dy * sc + rr * sc], fill=(255, 255, 255))
+    img = np.asarray(pil).astype(np.float32)
+    img = silhouette(img, ridge(rnd, H * 0.80, 40, 0.9), (110, 205, 120))
+    img = silhouette(img, ridge(rnd, H * 0.88, 30, 1.3), (80, 180, 100))
+    return img
+
+
 def save(img, name):
     pil = img if isinstance(img, Image.Image) else Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
     pil = pil.convert("RGB").resize((W, H)).filter(ImageFilter.GaussianBlur(BLUR))
@@ -125,6 +151,8 @@ def main():
     if not (OUT / "cx_bg_1.webp").exists():
         save(Image.open(OUT / "cx_bg_nature.webp"), "cx_bg_1.webp")
     save(lake(rnd), "cx_bg_2.webp")
+    if not (OUT / "cx_bg_kids.webp").exists():
+        save(kids(random.Random(7)), "cx_bg_kids.webp")
     save(forest(rnd), "cx_bg_3.webp")
 
 
