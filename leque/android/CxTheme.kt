@@ -311,9 +311,11 @@ object CxTheme {
             // Remote: the icons keep their own colours, so the item the remote is on gets a bright
             // frame and fill instead (it used to show only by a tint change, now gone).
             val ctx = nav.context
+            // Kept away from the item's edges (and the screen edge), so the frame is never cut off.
+            fun inset(d: Drawable) = android.graphics.drawable.InsetDrawable(d, dp(ctx, 7), dp(ctx, 3), dp(ctx, 7), dp(ctx, 3))
             nav.itemBackground = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), solid(ctx, Color.argb(70, 56, 189, 248), 16, Color.WHITE, 3))
-                addState(intArrayOf(android.R.attr.state_hovered), solid(ctx, Color.argb(40, 255, 255, 255), 16))
+                addState(intArrayOf(android.R.attr.state_focused), inset(solid(ctx, Color.argb(70, 56, 189, 248), 14, Color.WHITE, 2)))
+                addState(intArrayOf(android.R.attr.state_hovered), inset(solid(ctx, Color.argb(40, 255, 255, 255), 14)))
                 addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             }
             nav.itemTextColor = ColorStateList(
@@ -329,7 +331,10 @@ object CxTheme {
                     val old = view.onFocusChangeListener
                     view.onFocusChangeListener = View.OnFocusChangeListener { v, has ->
                         old?.onFocusChange(v, has)
-                        v.animate().scaleX(if (has) 1.12f else 1f).scaleY(if (has) 1.12f else 1f).setDuration(120).start()
+                        // Only the icon grows a little; the item itself keeps its size (no frame pushed off screen).
+                        val icon = (v as? ViewGroup)?.let { g -> (0 until g.childCount).map { g.getChildAt(it) }.firstOrNull { it is android.widget.ImageView }
+                            ?: (0 until g.childCount).mapNotNull { (g.getChildAt(it) as? ViewGroup) }.flatMap { c -> (0 until c.childCount).map { c.getChildAt(it) } }.firstOrNull { it is android.widget.ImageView } }
+                        icon?.animate()?.scaleX(if (has) 1.15f else 1f)?.scaleY(if (has) 1.15f else 1f)?.setDuration(120)?.start()
                     }
                 }
             }

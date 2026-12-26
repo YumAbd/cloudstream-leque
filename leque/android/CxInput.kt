@@ -104,8 +104,19 @@ object CxInput {
         }
         val root = activity.window?.decorView as? ViewGroup ?: return false
         val focused = activity.currentFocus ?: return false
+        remember(focused)
         return try {
-            val next = focused.focusSearch(direction) ?: return false
+            var next = focused.focusSearch(direction) ?: return false
+            // Up out of a Movie list (Home rows, All movies grid): straight to the selected tab of the
+            // top bar (All movies, Genre... are next to it), never to an icon somewhere else.
+            if (direction == View.FOCUS_UP) {
+                val list = movieList(focused)
+                if (list != null && !isUnder(next, list)) {
+                    // All movies: its filters row (Genre first); Home: the selected tab.
+                    val tag = if (list.tag == "cx_browse_grid") BROWSE_UP_TAG else TAB_TAG
+                    root.findViewWithTag<View>(tag)?.takeIf { it.isShown }?.let { next = it }
+                }
+            }
             if (next === focused) return true
             val rect = Rect()
             focused.getFocusedRect(rect)
@@ -117,6 +128,81 @@ object CxInput {
             android.util.Log.w("CxInput", "Focus move skipped: a list changed under the remote")
             true
         }
+    }
+
+    /** Tag of the selected Movie tab (Home / All movies / Series / Favourites). */
+    const val TAB_TAG = "cx_tab_selected"
+    /** Where Up out of the All movies grid lands (the Genre filter). */
+    const val BROWSE_UP_TAG = "cx_browse_up"
+
+    private fun isUnder(view: View, parent: View): Boolean {
+        var p: Any? = view
+        while (p != null) { if (p === parent) return true; p = (p as? View)?.parent }
+        return false
+    }
+
+    /** The Movie list [view] is in: the Home rows or the All movies grid. */
+    private fun movieList(view: View): View? {
+        var p: Any? = view.parent
+        while (p is View) {
+            if (p.id == R.id.home_master_recycler || p.tag == "cx_browse_grid") return p
+            p = p.parent
+        }
+        return null
+    }
+
+    // The list row the remote was last on, so a list redrawn under it keeps the focus there.
+    private var lastList: java.lang.ref.WeakReference<androidx.recyclerview.widget.RecyclerView>? = null
+    private var lastPosition = -1
+
+    private fun remember(focused: View) {
+        var child: View = focused
+        var p: Any? = focused.parent
+        while (p is View) {
+            if (p is androidx.recyclerview.widget.RecyclerView) {
+                val pos = p.getChildAdapterPosition(child)
+                if (pos != androidx.recyclerview.widget.RecyclerView.NO_POSITION) {
+                    lastList = java.lang.ref.WeakReference(p); lastPosition = pos
+                }
+                return
+            }
+            child = p; p = p.parent
+        }
+    }
+
+    /**
+     * Up from a Movie list (before the app's own focus rules, which pointed at hidden or far-away
+     * buttons): a move that stays in the list is left alone; one that leaves it goes to the top bar's
+     * selected tab (Home) or the Genre filter (All movies).
+     */
+    private fun leaveListUp(activity: Activity, focused: View): Boolean {
+        val list = movieList(focused) ?: return false
+        val next = try {
+            com.lagradost.cloudstream3.CommonActivity.getNextFocus(activity, focused, com.lagradost.cloudstream3.FocusDirection.Up)
+                ?: focused.focusSearch(View.FOCUS_UP)
+        } catch (_: Exception) { null }
+        if (next != null && next !== focused && isUnder(next, list) && next.isShown) return false
+        val root = activity.window?.decorView ?: return false
+        val target = root.findViewWithTag<View>(if (list.tag == "cx_browse_grid") BROWSE_UP_TAG else TAB_TAG)
+            ?.takeIf { it.isShown && it.isFocusable } ?: return false
+        return target.requestFocus()
+    }
+
+    /** Follows every focus change of the window (once per window), so [remember] is always current. */
+    private fun trackFocus(activity: Activity) {
+        val root = activity.window?.decorView ?: return
+        if (root.getTag(R.id.home_master_recycler) != null) return
+        root.setTag(R.id.home_master_recycler, true)
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, now -> if (now != null) try { remember(now) } catch (_: Exception) {} }
+    }
+
+    /** Focus back on the same row of the same list, if it is still on screen. */
+    private fun refocusList(): Boolean {
+        val list = lastList?.get() ?: return false
+        if (!list.isAttachedToWindow || lastPosition < 0) return false
+        val holder = list.findViewHolderForAdapterPosition(lastPosition)
+            ?: list.findViewHolderForAdapterPosition(minOf(lastPosition, (list.adapter?.itemCount ?: 1) - 1))
+        return holder?.itemView?.requestFocus() == true
     }
 
     /** True while [view] is still part of the window's view tree. */
@@ -140,13 +226,18 @@ object CxInput {
         // crash on the next arrow key ("parameter must be a descendant of this view"): focus goes back
         // onto the screen instead.
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in FOCUS_KEYS) {
+            trackFocus(activity)
             val focused = activity.currentFocus
             val root = activity.window?.decorView
             if (focused != null && root != null && !isInside(focused, root)) {
                 try { focused.clearFocus() } catch (_: Exception) {}
-                root.requestFocus(View.FOCUS_DOWN)
+                // Same row of the same list first (the list was only redrawn); the top of the screen
+                // only if that list is gone too.
+                if (!refocusList()) root.requestFocus(View.FOCUS_DOWN)
                 return true
             }
+            if (focused != null) remember(focused)
+            if (focused != null && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && leaveListUp(activity, focused)) return true
         }
         if (!search || !isLayout(TV) || event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
         // The player uses letters as shortcuts while it is open.

@@ -84,6 +84,16 @@ files[res+"menu/bottom_nav_menu.xml"]=HEAD+MAIN+"</menu>\n"
 # The More item left the menu, but code still refers to its id.
 files[res+"values/cx_ids.xml"]='<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <item name="navigation_cx_more" type="id" />\n</resources>\n'
 
+# 5.0.30: TV Back inside the Movie lists goes to the top bar's selected tab (the old source button
+# it used to focus is hidden, so the focus went nowhere).
+p=src+"ui/home/HomeFragment.kt"
+patch(p,"""                binding?.homeChangeApi?.post {
+                    binding?.homeChangeApi?.requestFocus()
+                }""","""                binding?.homeChangeApi?.post {
+                    val tab = binding?.root?.findViewWithTag<View>(com.lagradost.cloudstream3.ui.CxInput.TAB_TAG)
+                    if (tab?.isShown == true) tab.requestFocus() else binding?.homeChangeApi?.requestFocus()
+                }""")
+
 # V5.0.27-prerelease_v7: Movie lists are cached on the phone (see CxMainCache): used as they are for
 # 5 minutes, then fetched again; choosing an extension or Reload fetches fresh; failures fall back.
 p=src+"ui/APIRepository.kt"

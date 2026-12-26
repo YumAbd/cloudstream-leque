@@ -81,6 +81,8 @@ object CxHomeTabs {
                     3 -> activity.navigate(R.id.navigation_library)
                 }
             }
+            // The remote's way up out of a Movie list lands here (see CxInput).
+            if (i == selected) pill.tag = com.lagradost.cloudstream3.ui.CxInput.TAB_TAG
             if (iconOnly) {
                 pill.contentDescription = label
                 androidx.appcompat.widget.TooltipCompat.setTooltipText(pill, label)
@@ -224,6 +226,7 @@ class CxBrowseFragment : Fragment() {
         }
         filters.addView(search, lp())
         genrePill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_genre, iconColor = Color.rgb(251, 191, 36)) { chooseGenre() }
+        genrePill.tag = com.lagradost.cloudstream3.ui.CxInput.BROWSE_UP_TAG
         yearPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_calendar, iconColor = Color.rgb(96, 165, 250)) { chooseYear() }
         sortPill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_sort, iconColor = Color.rgb(244, 114, 182)) { chooseSort() }
         filters.addView(genrePill, lp()); filters.addView(yearPill, lp()); filters.addView(sortPill, lp())
@@ -252,18 +255,28 @@ class CxBrowseFragment : Fragment() {
         // Loading: a moving gradient bar right under the filters, easy to see.
         progress = com.google.android.material.progressindicator.LinearProgressIndicator(ctx).apply {
             isIndeterminate = true; setIndicatorColor(*CxTheme.GRADIENT); trackColor = CxTheme.withAlpha(Color.WHITE, 28)
-            trackCornerRadius = dp(3); trackThickness = dp(5); visibility = View.GONE
+            trackCornerRadius = dp(3); trackThickness = dp(5); visibility = View.INVISIBLE
         }
         root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
 
-        layout = GridLayoutManager(ctx, 4)
+        layout = object : GridLayoutManager(ctx, 4) {
+            override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
+                if (!tv) return super.requestChildRectangleOnScreen(parent, child, rect, immediate, focusedChildVisible)
+                // TV remote: keep the focused row in the middle; moving left / right in a row does not scroll.
+                val dy = (child.top + child.height / 2) - (parent.height - parent.paddingBottom) / 2
+                if (dy == 0) return false
+                if (immediate) parent.scrollBy(0, dy) else parent.smoothScrollBy(0, dy)
+                return true
+            }
+        }
         grid = RecyclerView(ctx).apply {
             layoutManager = this@CxBrowseFragment.layout; adapter = Adapter(); clipToPadding = false
+            tag = "cx_browse_grid"
             setPadding(0, 0, 0, dp(24)); itemAnimator = null
             addOnLayoutChangeListener { _, l, _, r, _, ol, _, or_, _ -> if (r - l != or_ - ol) post { updateSpan(r - l) } }
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (dy > 0 && layout.findLastVisibleItemPosition() >= shown.size - layout.spanCount * 2) loadMore()
+                    if (dy > 0 && layout.findLastVisibleItemPosition() >= shown.size - layout.spanCount * 4) loadMore()
                 }
             })
         }
@@ -424,6 +437,8 @@ class CxBrowseFragment : Fragment() {
             2 -> list.sortedWith(compareByDescending<Entry> { it.year ?: 0 }.thenBy { it.order })
             else -> list
         }
+        val before = shown
+        val wasSkeleton = skeleton
         shown = list
         // Remote: once the first posters are in, put the focus on the first one (unless the user
         // is already somewhere on this page or in the side menu).
@@ -438,8 +453,14 @@ class CxBrowseFragment : Fragment() {
         }
         val busy = isLoading
         count.text = if (malay) "${list.size} tajuk" else "${list.size} titles"
-        grid.adapter?.notifyDataSetChanged()
-        progress.visibility = if (busy) View.VISIBLE else View.GONE
+        val appended = !wasSkeleton && !skeleton && before.isNotEmpty() && list.size > before.size &&
+            before.indices.all { before[it] === list[it] }
+        when {
+            appended -> grid.adapter?.notifyItemRangeInserted(before.size, list.size - before.size)
+            !wasSkeleton && !skeleton && list.size == before.size && list.indices.all { before[it] === list[it] } -> {}
+            else -> grid.adapter?.notifyDataSetChanged()
+        }
+        progress.visibility = if (busy) View.VISIBLE else View.INVISIBLE
         when {
             // Still loading: say so (with progress), never "no titles".
             busy && list.isEmpty() -> {
@@ -507,7 +528,7 @@ class CxBrowseFragment : Fragment() {
             frame.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(6), dp(6), 0, 0) })
             card.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             val title = TextView(ctx).apply {
-                textSize = 13f; setTextColor(CxTheme.FG); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                textSize = 13f; setTextColor(CxTheme.FG); setLines(2); ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(2), dp(6), dp(2), 0)
             }
             val sub = TextView(ctx).apply { textSize = 11f; setTextColor(CxTheme.MUTED); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(2), dp(1), dp(2), 0) }
