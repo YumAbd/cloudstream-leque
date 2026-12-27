@@ -97,6 +97,7 @@ object CxHomeTabs {
         }
         return HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false; clipToPadding = false
+            tag = "cx_home_tabs_row"
             addView(row)
         }
     }

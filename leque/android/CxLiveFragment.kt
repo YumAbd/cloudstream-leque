@@ -298,7 +298,16 @@ class CxLiveFragment : Fragment() {
         }
         root.addView(resumeBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
 
-        gridLayout = GridLayoutManager(ctx, 3)
+        gridLayout = object : GridLayoutManager(ctx, 3) {
+            override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
+                if (!tv) return super.requestChildRectangleOnScreen(parent, child, rect, immediate, focusedChildVisible)
+                // TV remote: the focused row stays in the middle; left / right in a row does not scroll.
+                val dy = (child.top + child.height / 2) - (parent.height - parent.paddingBottom) / 2
+                if (dy == 0) return false
+                if (immediate) parent.scrollBy(0, dy) else parent.smoothScrollBy(0, dy)
+                return true
+            }
+        }
         grid = RecyclerView(ctx).apply {
             layoutManager = gridLayout; adapter = GridAdapter(); clipToPadding = false; setPadding(0, 0, 0, dp(24))
             // Columns follow the real width: correct after rotating, after the player and on TV.
@@ -563,7 +572,22 @@ class CxLiveFragment : Fragment() {
         }
     }
 
-    private fun openCategory(name: String?) { group = name ?: ALL; render(); grid.requestFocus() }
+    private var lastCategory: String? = null
+
+    private fun openCategory(name: String?) {
+        lastCategory = name ?: ALL
+        group = name ?: ALL; render()
+        focusTile(0)
+    }
+
+    /** Remote: focus on tile [position] once the list is drawn (not on the buttons above it). */
+    private fun focusTile(position: Int) {
+        grid.scrollToPosition(position)
+        grid.post {
+            val target = gridLayout.findViewByPosition(position) ?: grid.getChildAt(0)
+            if (target != null) target.requestFocus() else grid.postDelayed({ (gridLayout.findViewByPosition(position) ?: grid.getChildAt(0))?.requestFocus() }, 150)
+        }
+    }
 
     /** "Movie Lists" / "Series Lists" tiles: shown when the source has films / series (Xtream: always). */
     private fun vodTiles(): List<String> = if (radio || current == FAV || current == RECENT) emptyList() else listOfNotNull(
@@ -631,7 +655,13 @@ class CxLiveFragment : Fragment() {
             else -> openCategories()
         }
     }
-    private fun openCategories() { group = null; render() }
+    private fun openCategories() {
+        group = null; render()
+        // Back on the category that was open.
+        val opened = lastCategory
+        val index = catTiles().indexOfFirst { (kind, n) -> if (opened == ALL) kind == "all" else kind == "group" && n == opened }
+        if (tv && index >= 0) focusTile(index)
+    }
 
     // ---------------- play ----------------
     private fun play(index: Int) {
@@ -731,7 +761,7 @@ class CxLiveFragment : Fragment() {
             tile.addView(logo, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             val star = ImageView(ctx).apply { setImageResource(R.drawable.cx_ic_star); imageTintList = ColorStateList.valueOf(Color.rgb(255, 196, 0)) }
             tile.addView(star, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(6), 0) })
-            val name = TextView(ctx).apply { setTextColor(fg); textSize = 13.5f; setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+            val name = TextView(ctx).apply { setTextColor(fg); textSize = 13.5f; setTypeface(typeface, Typeface.BOLD); setLines(2); ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(8), 0, 0) }
             val sub = TextView(ctx).apply { setTextColor(muted); textSize = 12f; setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_HORIZONTAL }
             // Programme on now (EPG), under the number and category.
             val epg = TextView(ctx).apply {
@@ -800,7 +830,13 @@ class CxLiveFragment : Fragment() {
                 next != null -> clock.format(java.util.Date(next.start)) + "  " + next.title
                 else -> ""
             }
-            h.epg.visibility = if (h.epg.text.isNullOrEmpty() || radio) View.GONE else View.VISIBLE
+            // Same height for every tile: with a guide, an empty programme line keeps its space.
+            h.epg.visibility = when {
+                radio || guide.isEmpty() || holder.itemViewType == 2 -> if (radio || h.epg.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+                h.epg.text.isNullOrEmpty() -> View.INVISIBLE
+                else -> View.VISIBLE
+            }
+            if (holder.itemViewType != 2) h.epg.setLines(2)
             h.star.visibility = if (c.key in favourites) View.VISIBLE else View.GONE
             h.initials.text = initials(c.name)
             h.logo.imageTintList = null

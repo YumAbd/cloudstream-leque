@@ -132,6 +132,39 @@ object CxInput {
 
     /** Tag of the selected Movie tab (Home / All movies / Series / Favourites). */
     const val TAB_TAG = "cx_tab_selected"
+    /** The banner's Play button on the Movie Home (each slide has one). */
+    const val HERO_PLAY_TAG = "cx_hero_play"
+
+    /** The Play button of the slide on screen, if the banner is visible. */
+    private fun heroPlay(root: View): View? {
+        val hero = root.findViewWithTag<View>("cx_hero")?.takeIf { it.isShown } ?: return null
+        val found = ArrayList<View>()
+        fun walk(v: View) {
+            if (v.tag == HERO_PLAY_TAG) found += v
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(hero)
+        val r = Rect()
+        // The slide on screen: its button is (mostly) visible; the slides beside it are off screen.
+        return found.firstOrNull { b -> b.isShown && b.isFocusable && b.getGlobalVisibleRect(r) && r.width() >= b.width / 2 && r.height() >= b.height / 2 }
+    }
+
+    private fun isInBar(view: View): Boolean {
+        var p: Any? = view
+        while (p is View) { if (p.tag == "cx_home_tabs_row") return true; p = p.parent }
+        return false
+    }
+
+    /**
+     * Down from the Movie tabs row: the banner's Play button (it sits to the right, so Android's
+     * own search went past it to the first row of posters).
+     */
+    private fun barDownToHero(activity: Activity, focused: View): Boolean {
+        if (!isInBar(focused)) return false
+        val root = activity.window?.decorView ?: return false
+        return heroPlay(root)?.requestFocus() == true
+    }
+
     /** Where Up out of the All movies grid lands (the Genre filter). */
     const val BROWSE_UP_TAG = "cx_browse_up"
 
@@ -181,8 +214,23 @@ object CxInput {
             com.lagradost.cloudstream3.CommonActivity.getNextFocus(activity, focused, com.lagradost.cloudstream3.FocusDirection.Up)
                 ?: focused.focusSearch(View.FOCUS_UP)
         } catch (_: Exception) { null }
-        if (next != null && next !== focused && isUnder(next, list) && next.isShown) return false
         val root = activity.window?.decorView ?: return false
+        val hero = if (list.id == R.id.home_master_recycler) root.findViewWithTag<View>("cx_hero") else null
+        val inHero = hero != null && isUnder(focused, hero)
+        // A move that stays in the list (the row above, or into the banner) is left alone.
+        if (next != null && next !== focused && isUnder(next, list) && next.isShown) return false
+        // Movie Home: from the rows, up goes to the banner first; from the banner, to the tabs.
+        if (hero != null && !inHero) {
+            heroPlay(root)?.let { if (it.requestFocus()) return true }
+            // The banner is scrolled away: back to the top, then onto it.
+            (list as? androidx.recyclerview.widget.RecyclerView)?.let { rv ->
+                if (rv.computeVerticalScrollOffset() > 0 && next != null && !isUnder(next, list)) {
+                    rv.scrollToPosition(0)
+                    rv.post { heroPlay(root)?.requestFocus() ?: root.findViewWithTag<View>(TAB_TAG)?.requestFocus() }
+                    return true
+                }
+            }
+        }
         val target = root.findViewWithTag<View>(if (list.tag == "cx_browse_grid") BROWSE_UP_TAG else TAB_TAG)
             ?.takeIf { it.isShown && it.isFocusable } ?: return false
         return target.requestFocus()
@@ -238,6 +286,7 @@ object CxInput {
             }
             if (focused != null) remember(focused)
             if (focused != null && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && leaveListUp(activity, focused)) return true
+            if (focused != null && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && barDownToHero(activity, focused)) return true
         }
         if (!search || !isLayout(TV) || event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
         // The player uses letters as shortcuts while it is open.

@@ -438,7 +438,7 @@ object CxHero {
                 if (primary) setTextColor(CxTheme.ON_ACCENT)
                 textSize = 14f
             }
-            val play = button(ms(ctx, "Tonton", "Play"), R.drawable.cx_ic_play, true)
+            val play = button(ms(ctx, "Tonton", "Play"), R.drawable.cx_ic_play, true).apply { tag = com.lagradost.cloudstream3.ui.CxInput.HERO_PLAY_TAG }
             val save = button(ms(ctx, "Simpan", "Bookmark"), R.drawable.cx_o_library, false)
             val info = button(ms(ctx, "Info", "Info"), R.drawable.cx_o_more, false)
             fun lp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 8) }
