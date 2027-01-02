@@ -244,7 +244,7 @@ class CxLiveFragment : Fragment() {
 
         val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titles = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        title = TextView(ctx).apply { textSize = if (tv) 26f else 24f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg) }
+        title = TextView(ctx).apply { textSize = if (tv) 26f else if (com.lagradost.cloudstream3.ui.CxTheme.compact(ctx)) 20f else 24f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg) }
         status = TextView(ctx).apply { textSize = 13f; setTextColor(muted); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
         titles.addView(title); titles.addView(status)
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -279,7 +279,7 @@ class CxLiveFragment : Fragment() {
                 override fun afterTextChanged(s: Editable?) { lastQuery = s?.toString().orEmpty(); render() }
             })
         }
-        root.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(8) })
+        root.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (!tv && com.lagradost.cloudstream3.ui.CxTheme.compact(ctx)) 42 else 48)).apply { bottomMargin = dp(8) })
 
         // "‹ Kategori · Sukan": back to the categories (also the Back key).
         crumb = TextView(ctx).apply {

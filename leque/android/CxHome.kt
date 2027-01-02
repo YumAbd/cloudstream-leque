@@ -74,7 +74,7 @@ object CxHomeBar {
             addState(intArrayOf(android.R.attr.state_pressed), CxTheme.solid(context, CxTheme.withAlpha(color, 90), 22))
             addState(intArrayOf(), CxTheme.solid(context, CxTheme.withAlpha(color, 38), 22, CxTheme.withAlpha(color, 120)))
         }
-        val p = dp(context, 9); setPadding(p, p, p, p)
+        val p = dp(context, if (CxTheme.compact(context)) 7 else 9); setPadding(p, p, p, p)
         isFocusable = true; isClickable = true
         setOnClickListener { onClick() }
     }
@@ -85,6 +85,7 @@ object CxHomeBar {
      */
     fun build(context: Context, selectedTab: Int, onSource: (() -> Unit)?, onHome: () -> Unit): Pair<LinearLayout, TextView?> {
         val tv = com.lagradost.cloudstream3.ui.settings.Globals.isLayout(com.lagradost.cloudstream3.ui.settings.Globals.TV or com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR)
+        val small = !tv && CxTheme.compact(context)
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -95,9 +96,11 @@ object CxHomeBar {
         row.addView(ImageView(context).apply {
             setImageResource(R.drawable.leque_launcher_foreground); scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "CloudXtream"
-        }, LinearLayout.LayoutParams(dp(context, 40), dp(context, 40)))
+        }, LinearLayout.LayoutParams(dp(context, if (small) 30 else 40), dp(context, if (small) 30 else 40)))
         row.addView(TextView(context).apply {
-            text = "CloudXtream"; textSize = if (tv) 21f else 19f; setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            text = "CloudXtream"; textSize = if (tv) 21f else if (small) 16f else 19f; setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            // Very narrow screens: the logo alone, so the buttons keep their room.
+            if (context.resources.configuration.screenWidthDp in 1 until 340) visibility = View.GONE
             setTextColor(CxTheme.FG); setPadding(dp(context, 6), 0, 0, 0); setSingleLine(true)
         })
         if (CxHomeExtras.kids(context)) row.addView(TextView(context).apply {
@@ -106,8 +109,9 @@ object CxHomeBar {
             setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(context, 10) })
         row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        val gap = dp(context, 8)
-        fun add(v: View) = row.addView(v, LinearLayout.LayoutParams(dp(context, 42), dp(context, 42)).apply { marginStart = gap })
+        val gap = dp(context, if (small) 5 else 8)
+        val button = dp(context, if (small) 36 else 42)
+        fun add(v: View) = row.addView(v, LinearLayout.LayoutParams(button, button).apply { marginStart = gap })
         if (CxVoice.available(context)) add(iconButton(context, R.drawable.cx_o_mic, Color.rgb(251, 113, 133), ms(context, "Carian suara", "Voice search")) {
             context.getActivity()?.let { CxVoice.start(it) }
         })
@@ -132,7 +136,7 @@ object CxHomeBar {
             }
             inner.addView(sourcePill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(context, 4) })
         }
-        bar.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(context, 8) })
+        bar.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(context, if (small) 6 else 8) })
         sourcePill?.tag = "cx_source_pill"
         val side = dp(context, if (tv) 16 else 12)
         // The Movie page's own root uses up the window insets, so the bar would never hear about the
@@ -141,9 +145,9 @@ object CxHomeBar {
         fun pad(v: View) {
             val top = statusTop(v)
             if (v.paddingTop != top + dp(context, 6) || v.paddingLeft != side + sides.first)
-                v.setPadding(side + sides.first, top + dp(context, 6), side + sides.second, dp(context, 10))
+                v.setPadding(side + sides.first, top + dp(context, if (small) 4 else 6), side + sides.second, dp(context, if (small) 6 else 10))
         }
-        bar.setPadding(side, dp(context, 6), side, dp(context, 10))
+        bar.setPadding(side, dp(context, if (small) 4 else 6), side, dp(context, if (small) 6 else 10))
         ViewCompat.setOnApplyWindowInsetsListener(bar) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             sides = bars.left to bars.right
@@ -355,7 +359,7 @@ object CxHero {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun create(ctx: Context, tv: Boolean, viewModel: HomeViewModel): FrameLayout {
-        val height = dp(ctx, if (tv) 250 else 226)
+        val height = dp(ctx, if (tv) 250 else if (CxTheme.compact(ctx)) 192 else 226)
         val box = FrameLayout(ctx).apply { tag = TAG; setPadding(dp(ctx, if (tv) 14 else 12), dp(ctx, 6), dp(ctx, if (tv) 14 else 12), 0) }
         val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val pager = ViewPager2(ctx).apply { offscreenPageLimit = 1 }
@@ -422,13 +426,13 @@ object CxHero {
             row.addView(poster, LinearLayout.LayoutParams(posterH * 2 / 3, posterH))
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(ctx, 16), 0, 0, 0) }
             val title = TextView(ctx).apply {
-                textSize = if (tv) 22f else 19f; setTypeface(Typeface.DEFAULT, Typeface.BOLD); setTextColor(CxTheme.FG)
+                textSize = if (tv) 22f else if (CxTheme.compact(ctx)) 16f else 19f; setTypeface(Typeface.DEFAULT, Typeface.BOLD); setTextColor(CxTheme.FG)
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             }
             val meta = TextView(ctx).apply { textSize = 13f; setTextColor(Color.rgb(125, 211, 252)); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(ctx, 4), 0, 0) }
             val tags = TextView(ctx).apply { textSize = 12f; setTextColor(CxTheme.MUTED); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(ctx, 2), 0, 0) }
             val plot = TextView(ctx).apply {
-                textSize = 13f; setTextColor(Color.rgb(200, 214, 226)); maxLines = if (tv) 4 else 3
+                textSize = if (CxTheme.compact(ctx)) 12f else 13f; setTextColor(Color.rgb(200, 214, 226)); maxLines = if (tv) 4 else if (CxTheme.compact(ctx)) 2 else 3
                 ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(ctx, 6), 0, 0)
             }
             col.addView(title); col.addView(meta); col.addView(tags)
@@ -436,7 +440,7 @@ object CxHero {
             val buttons = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(ctx, 8), 0, 0) }
             fun button(text: String, icon: Int, primary: Boolean) = CxTheme.pill(ctx, text, primary, icon, Color.WHITE) {}.apply {
                 if (primary) setTextColor(CxTheme.ON_ACCENT)
-                textSize = 14f
+                textSize = if (CxTheme.compact(ctx)) 12.5f else 14f
             }
             val play = button(ms(ctx, "Tonton", "Play"), R.drawable.cx_ic_play, true).apply { tag = com.lagradost.cloudstream3.ui.CxInput.HERO_PLAY_TAG }
             val save = button(ms(ctx, "Simpan", "Bookmark"), R.drawable.cx_o_library, false)
@@ -481,7 +485,7 @@ object CxHero {
                 item.type.name.replace(Regex("([a-z])([A-Z])"), "$1 $2"),
             ).joinToString("  ·  ")
             h.tags.text = item.tags?.take(4)?.joinToString(" • ").orEmpty()
-            h.tags.visibility = if (h.tags.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            h.tags.visibility = if (h.tags.text.isNullOrEmpty() || CxTheme.compact(ctx)) View.GONE else View.VISIBLE
             h.plot.text = item.plot?.html() ?: ""
             h.poster.loadImage(item.posterUrl ?: item.backgroundPosterUrl, item.posterHeaders)
             h.bg.loadImage(item.backgroundPosterUrl ?: item.posterUrl, item.posterHeaders)

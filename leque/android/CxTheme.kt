@@ -93,6 +93,9 @@ object CxTheme {
         PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(KEY, on).apply()
 
     fun dp(context: Context, v: Int) = (v * context.resources.displayMetrics.density).roundToInt()
+
+    /** Small phone screens (under 400 dp wide): tighter bars, pills and text (5.0.30). */
+    fun compact(context: Context) = context.resources.configuration.screenWidthDp in 1 until 400
     fun dpf(context: Context, v: Float) = v * context.resources.displayMetrics.density
 
     fun gradient(context: Context, radiusDp: Int, colors: IntArray = GRADIENT) =
@@ -122,7 +125,8 @@ object CxTheme {
             setTextColor(if (selected) ON_ACCENT else FG)
             setTypeface(Typeface.DEFAULT, if (selected) Typeface.BOLD else Typeface.NORMAL)
             background = pillStates(context)
-            setPadding(dp(context, 18), dp(context, 11), dp(context, 18), dp(context, 11))
+            if (compact(context)) { textSize = 13f; setPadding(dp(context, 13), dp(context, 8), dp(context, 13), dp(context, 8)) }
+            else setPadding(dp(context, 18), dp(context, 11), dp(context, 18), dp(context, 11))
             if (icon != null) {
                 ContextCompat.getDrawable(context, icon)?.mutate()?.let { d ->
                     val s = dp(context, 18); d.setBounds(0, 0, s, s)

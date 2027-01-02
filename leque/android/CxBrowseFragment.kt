@@ -200,15 +200,16 @@ class CxBrowseFragment : Fragment() {
         outer.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Title, source and count.
-        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8)) }
+        val small = !tv && CxTheme.compact(ctx)
+        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(if (small) 6 else 12), 0, dp(if (small) 6 else 8)) }
         head.addView(TextView(ctx).apply {
             text = if (type == "series") t("Semua siri", "All series") else t("Semua movie", "All movies")
-            textSize = if (tv) 24f else 21f; setTextColor(CxTheme.FG); setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (tv) 24f else if (small) 18f else 21f; setTextColor(CxTheme.FG); setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         })
-        count = TextView(ctx).apply { textSize = 13f; setTextColor(CxTheme.MUTED); setPadding(dp(12), 0, 0, 0) }
+        count = TextView(ctx).apply { textSize = if (small) 12f else 13f; setTextColor(CxTheme.MUTED); setPadding(dp(if (small) 8 else 12), 0, 0, 0); setSingleLine(true) }
         head.addView(count, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         sourcePill = CxTheme.pill(ctx, "", icon = R.drawable.cx_o_source, iconColor = Color.rgb(52, 211, 153)) { chooseSource() }
-        sourcePill.maxWidth = dp(if (tv) 320 else 220); sourcePill.ellipsize = TextUtils.TruncateAt.END
+        sourcePill.maxWidth = dp(if (tv) 320 else if (small) 160 else 220); sourcePill.ellipsize = TextUtils.TruncateAt.END
         head.addView(sourcePill)
         root.addView(head)
 
@@ -218,7 +219,9 @@ class CxBrowseFragment : Fragment() {
         val search = EditText(ctx).apply {
             hint = t("Cari tajuk…", "Search titles…"); setHintTextColor(CxTheme.MUTED); setTextColor(CxTheme.FG); textSize = 14f
             setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
-            background = CxTheme.pillStates(ctx); setPadding(dp(18), dp(11), dp(18), dp(11)); minWidth = dp(170)
+            background = CxTheme.pillStates(ctx)
+            if (small) { textSize = 13f; setPadding(dp(14), dp(8), dp(14), dp(8)); minWidth = dp(120) }
+            else { setPadding(dp(18), dp(11), dp(18), dp(11)); minWidth = dp(170) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -250,7 +253,7 @@ class CxBrowseFragment : Fragment() {
             }
             menu.show()
         }
-        filters.addView(sizeButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) })
+        filters.addView(sizeButton, LinearLayout.LayoutParams(dp(if (small) 38 else 44), dp(if (small) 38 else 44)).apply { marginEnd = dp(8) })
         root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(filters) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
         // Loading: a moving gradient bar right under the filters, easy to see.
@@ -307,7 +310,8 @@ class CxBrowseFragment : Fragment() {
 
     private fun updateSpan(width: Int) {
         if (width <= 0 || !isAdded) return
-        val cell = dp(when (posterSize) { 0 -> if (tv) 112 else 96; 2 -> if (tv) 190 else 150; else -> if (tv) 146 else 118 })
+        val small = !tv && CxTheme.compact(requireContext())
+        val cell = dp(when (posterSize) { 0 -> if (tv) 112 else if (small) 84 else 96; 2 -> if (tv) 190 else if (small) 140 else 150; else -> if (tv) 146 else if (small) 100 else 118 })
         val span = maxOf(2, width / cell)
         if (layout.spanCount != span) { layout.spanCount = span; grid.adapter?.notifyDataSetChanged() }
     }
@@ -557,7 +561,7 @@ class CxBrowseFragment : Fragment() {
             pulse?.cancel(); h.itemView.alpha = 1f; h.itemView.isFocusable = true
             val item = e.item
             h.title.text = item.name
-            h.title.textSize = if (posterSize == 0) 12f else 13f
+            h.title.textSize = if (posterSize == 0 || (!tv && CxTheme.compact(h.itemView.context))) 12f else 13f
             h.sub.text = listOfNotNull(e.year?.toString(), if (source == null) item.apiName else e.section).joinToString(" · ")
             val q = item.quality?.name
             h.badge.text = q; h.badge.visibility = if (q.isNullOrBlank()) View.GONE else View.VISIBLE
